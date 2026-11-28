@@ -1,13 +1,6 @@
-name: Air Haifa Summer 2027 Fare Search
-# Re-run after fixing the booking date picker automation.
+name: Air Haifa Fare Search (manual cloud diagnostic)
 
 on:
-  # Run a diagnostic scan when the Air Haifa script or workflow changes.
-  push:
-    branches: [master]
-    paths:
-      - 'scripts/search-airhaifa.mjs'
-      - '.github/workflows/flight-search.yml'
   workflow_dispatch:
 
 permissions:
@@ -47,19 +40,11 @@ jobs:
       - name: Search Air Haifa fares
         run: npm run search
 
-      - name: Send email report via Resend
-        if: always()
-        env:
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
-          REPORT_EMAIL: ${{ secrets.REPORT_EMAIL }}
-        run: node scripts/send-report.mjs
-
       - name: Upload search report and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: airhaifa-summer-2027-results
+          name: airhaifa-fare-results
           path: results/
           if-no-files-found: warn
           retention-days: 30
