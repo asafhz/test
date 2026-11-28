@@ -271,7 +271,7 @@ async function searchOne(browser, destination, outbound, returning) {
     const passengerButton = page.getByRole('button', { name: /נוסע|Traveler|Travelers/i }).first();
     if (await passengerButton.count()) {
       const passengerText = await passengerButton.innerText().catch(() => '');
-      const currentAdults = Number(passengerText.match(/\\d+/)?.[0] || 1);
+      const currentAdults = Number(passengerText.match(/\d+/)?.[0] || 1);
       if (currentAdults !== ADULTS || CHILDREN > 0) {
         await passengerButton.click({ timeout: 5000 }).catch(() => {});
         await wait(250);
