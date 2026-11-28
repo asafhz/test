@@ -504,6 +504,7 @@ async function main() {
     for (const destination of DESTINATIONS) {
       for (const [outbound, returning] of DATES) {
         console.log(destination.code + ': ' + outbound + ' -> ' + returning);
+        console.log('Canonical search URL: ' + buildSearchUrl(destination, outbound, returning));
         const row = await searchOne(context, destination, outbound, returning);
         results.push(row);
         completedSearches++;
