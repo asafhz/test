@@ -37,8 +37,8 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install Firefox
+        run: npx playwright install --with-deps firefox
 
       - name: Search Air Haifa fares
         run: npm run search
