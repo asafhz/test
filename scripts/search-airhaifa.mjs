@@ -15,12 +15,8 @@ const BAGGAGE_RATES = {
   CYPRUS: { checkedUsdPerFlight: 55, trolleyUsdPerFlight: 32 },
   GREECE_BULGARIA: { checkedUsdPerFlight: 75, trolleyUsdPerFlight: 43 }
 };
-const DATES = [
-  ['2027-07-18', '2027-07-22'], ['2027-07-19', '2027-07-23'],
-  ['2027-07-25', '2027-07-29'], ['2027-07-26', '2027-07-30'],
-  ['2027-08-01', '2027-08-05'], ['2027-08-02', '2027-08-06'],
-  ['2027-08-08', '2027-08-12'], ['2027-08-09', '2027-08-13']
-];
+// One-night live validation window for 2 adults (Nov 29–30, 2026).
+const DATES = [['2026-11-29', '2026-11-30']];
 const OUT = 'results';
 const ADULTS = Math.max(0, Number.parseInt(process.env.ADULTS || '2', 10) || 0);
 const CHILDREN = Math.max(0, Number.parseInt(process.env.CHILDREN || '0', 10) || 0);
