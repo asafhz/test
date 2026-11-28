@@ -1,65 +1,56 @@
 # Air Haifa private fare monitor
 
-A personal Playwright tool for checking round-trip fares from Haifa (HFA) to Larnaca (LCA), Paphos (PFO) and Athens (ATH).
+A personal Playwright tool for monitoring round-trip fares from Haifa (HFA) to Larnaca (LCA), Paphos (PFO) and Athens (ATH).
 
-## Recommended mode: use your own Chrome session
+## Canonical Air Haifa URL
 
-Air Haifa has presented an Imperva/Incapsula human security check to fresh automated browser sessions, including GitHub Actions. The most practical private-use experiment is to run the checker on your own Windows PC and attach it to a dedicated, visible Chrome profile. This reuses that profile's cookies and session. It does **not** bypass a CAPTCHA or security check: if one appears, solve it yourself in the visible Chrome window. If the site continues to block the session, stop; do not use proxies, CAPTCHA solvers or browser-fingerprint spoofing.
+Every search uses the user's specified official route shape:
 
-### 1. Start a dedicated Chrome profile
-
-Close any existing Chrome window that is using the dedicated profile, then run this in PowerShell:
-
-```powershell
-$chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
-if (!(Test-Path $chrome)) { $chrome = "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe" }
-& $chrome --remote-debugging-port=9222 --user-data-dir="$env:LOCALAPPDATA\AirHaifaMonitorChrome"
+```
+https://airhaifa.com/he/flight-results/HFA-ATH/2026-11-30/2026-11-30/1/0/0/EUR?utm_source=chatgpt.com
 ```
 
-In that Chrome window:
-1. Open https://airhaifa.com.
-2. If Air Haifa displays a human security check, complete it yourself.
-3. Leave this Chrome window open.
+The script changes only the destination, outbound/return dates and passenger counts for each scan. It keeps the `/he/flight-results/.../EUR?utm_source=chatgpt.com` structure. It does not use a guessed URL or the homepage date-picker form.
 
-Use a dedicated profile rather than your everyday Chrome profile. The debugging port grants local software control over that browser; keep it bound to localhost and never expose port 9222 to the internet.
+## Run locally on Windows
 
-### 2. Run the checker from the repository folder
-
-Install dependencies once:
+Install dependencies once from the repository folder:
 
 ```powershell
 npm install
 npx playwright install chromium
 ```
 
-Run one test search first:
+Run the exact one-adult Athens sample URL as a visible full Playwright browser:
 
 ```powershell
-$env:BROWSER_CDP_ENDPOINT = "http://127.0.0.1:9222"
 $env:HEADLESS = "false"
 $env:TEST_MODE = "true"
 $env:TEST_DESTINATION = "ATH"
-$env:ADULTS = "2"
+$env:ADULTS = "1"
 $env:CHILDREN = "0"
 $env:INFANTS = "0"
 $env:SEARCH_DELAY_MS = "20000"
 npm run search
 ```
 
-If the script reports that a human security check is required, complete it in the already-open Chrome window. The script waits up to 3 minutes for the page to show flight results or an explicit no-flights message. It then records the result and stops if the check was not completed.
+The test dates are set to 30 November 2026 outbound and return, matching the supplied sample URL. If a human security check appears, complete it manually in the visible browser. The script will not try to solve or bypass it and will stop if it is not cleared.
 
-### 3. Scan the configured summer date matrix
+## Scan the summer date matrix
 
-Only after the single-search test works, switch to the configured date matrix:
+After the single test succeeds, configure the real party size and scan the configured date matrix:
 
 ```powershell
 $env:TEST_MODE = "false"
+$env:ADULTS = "2"
+$env:CHILDREN = "0"
+$env:INFANTS = "0"
 npm run search
 ```
 
-The current matrix covers LCA, PFO and ATH with the date pairs configured in `scripts/search-airhaifa.mjs`. Review and edit `ALL_DATES` there to match your actual summer flexibility. Set baggage counts with `CHECKED_BAGS_PER_PASSENGER` and `TROLLEYS_PER_PASSENGER`; baggage remains a separate estimate, not a live quote.
+The current matrix is in `ALL_DATES` in `scripts/search-airhaifa.mjs`. Edit it to fit the summer date flexibility you want to monitor. Set baggage quantities with `CHECKED_BAGS_PER_PASSENGER` and `TROLLEYS_PER_PASSENGER`. Baggage is a separate estimate, not a live quote.
 
-### 4. Results
+## Results
 
 The script writes these files under `results/`:
 - `summary.md` – quick comparison and search statuses
@@ -71,4 +62,4 @@ Only treat a row with status `verified_offer` as a captured offer. The script do
 
 ## GitHub Actions
 
-GitHub-hosted runners use fresh browser sessions and have already been challenged on the first search. They are therefore not the recommended way to monitor Air Haifa fares. Use the local Chrome mode above for this private experiment.
+The cloud workflow is manual-only by default. Local full Playwright runs are preferred for private monitoring because the GitHub-hosted environment previously received a security challenge.
