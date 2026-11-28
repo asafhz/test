@@ -2,7 +2,7 @@
 
 Local Playwright fare checker for round trips from Haifa (HFA) to Larnaca (LCA), Paphos (PFO) or Athens (ATH).
 
-## One local search (Windows CMD)
+## Local search and date comparison (Windows CMD)
 
 Install once from the repository folder:
 
@@ -24,9 +24,18 @@ Passenger flags:
 - `--children` (default 0)
 - `--infants` (default 0)
 
-Date flags are required together for a custom search:
+For one date pair, pass both flags:
 - `--outbound YYYY-MM-DD`
 - `--return YYYY-MM-DD`
+
+To compare several outbound/return date pairs in one run, use `--date-pairs` with comma-separated pairs in `OUTBOUND:RETURN` format. The script searches each pair, collects only verified offers, and ranks them by the captured pre-passenger-details fare total. The cheapest verified offer appears first in `results/summary.md` and `results/results.json`.
+
+Example comparing four date pairs:
+```cmd
+npm run search -- --destination LCA --adults 2 --children 0 --infants 0 --date-pairs 2027-07-18:2027-07-22,2027-07-19:2027-07-23,2027-07-25:2027-07-29,2027-07-26:2027-07-30
+```
+
+You can also pass a quoted value if your shell or wrapper requires it. Searches run sequentially with a 20-second pause by default to reduce rapid requests; set `SEARCH_DELAY_MS` to change this.
 
 The default departure filters are **10:00–13:00 outbound** and **15:00–19:00 return**. To change them, pass `--departure-from 10:00 --departure-to 13:00 --return-from 15:00 --return-to 19:00`.
 
@@ -39,14 +48,19 @@ npm run search -- --destination ATH --adults 2 --children 1 --infants 0 --outbou
 
 ## Browser and security check
 
-The script opens a **visible Firefox** browser by default and stores cookies/session data in `.airhaifa-playwright-profile`. If Air Haifa presents a human security check, the script saves the page HTML and a screenshot, then stops that search. It does not solve or bypass security checks or wait for a manual challenge to be completed.
+The script runs Firefox in **headless mode by default** and stores cookies/session data in `.airhaifa-playwright-profile`. If Air Haifa presents a human security check, the script saves the page HTML and a screenshot, then stops that search. It does not solve or bypass security checks or wait for a manual challenge to be completed.
 
 Close the browser normally after the run. Do not run two copies of the script at once while the profile is in use.
 
-To explicitly run headless (not recommended for Air Haifa):
+To show the Firefox window for troubleshooting or a manual site check, use:
+```cmd
+set HEADLESS=false
+npm run search -- --destination ATH --adults 2 --children 0 --infants 0 --outbound 2027-07-18 --return 2027-07-22
+```
+
+To return to headless mode in the same CMD window:
 ```cmd
 set HEADLESS=true
-npm run search -- --destination ATH --adults 2 --children 0 --infants 0 --outbound 2027-07-18 --return 2027-07-22
 ```
 
 ## Output
@@ -71,6 +85,7 @@ CLI flags override these variables:
 - `TEST_DESTINATION`
 - `DEPARTURE_FROM`, `DEPARTURE_TO`, `RETURN_FROM`, `RETURN_TO`
 - `CHECKED_BAGS_PER_PASSENGER`, `TROLLEYS_PER_PASSENGER`
-- `HEADLESS=false` (visible browser is the default)
+- `HEADLESS` (defaults to `true`; set `false` for a visible browser)
+- `DATE_PAIRS` (comma-separated `YYYY-MM-DD:YYYY-MM-DD` pairs)
 
 The original date matrix can still be used by running with `TEST_MODE=false` and without explicit dates.
