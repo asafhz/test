@@ -97,8 +97,6 @@ const SEARCH_DELAY_MS = Math.max(0, Number.parseInt(process.env.SEARCH_DELAY_MS 
 // CI can explicitly set HEADLESS=true, but fresh cloud sessions may be challenged.
 const HEADLESS = process.env.HEADLESS === 'true';
 const PROFILE_DIR = path.resolve(process.env.BROWSER_PROFILE_DIR || '.airhaifa-playwright-profile');
-const ALLOW_MANUAL_SECURITY_CHECK = !HEADLESS;
-const MANUAL_SECURITY_WAIT_MS = Math.max(10000, Number.parseInt(process.env.MANUAL_SECURITY_WAIT_MS || '180000', 10) || 180000);
 const dmy = iso => { const [y, m, d] = iso.split('-'); return d + '/' + m + '/' + y; };
 const OUTBOUND_FROM = setting('departureFrom','DEPARTURE_FROM','10:00');
 const OUTBOUND_TO = setting('departureTo','DEPARTURE_TO','13:00');
@@ -358,44 +356,7 @@ async function searchOne(context, destination, outbound, returning) {
     }
     const hasSecurityChallenge = () =>
       /Incapsula_Resource|Additional security check is required|Imperva|incident_id=/i.test(html);
-    if (hasSecurityChallenge() && ALLOW_MANUAL_SECURITY_CHECK) {
-      result.manual_security_check_offered = true;
-      result.manual_security_wait_ms = MANUAL_SECURITY_WAIT_MS;
-      console.log('A human security check is visible. Complete it in the opened browser window; waiting up to ' + MANUAL_SECURITY_WAIT_MS + ' ms.');
-      const cleared = await page.waitForFunction(() => {
-        const documentHtml = document.documentElement?.outerHTML || '';
-        const body = document.body?.innerText || '';
-        const blocked = /Incapsula_Resource|Additional security check is required|Imperva|incident_id=/i.test(documentHtml);
-        const resultsVisible = document.querySelectorAll('.flightChoice_select').length > 0 ||
-          /לא נמצאו טיסות|אין טיסות|no flights|no results|לא זמינות טיסות/i.test(body);
-        return !blocked && resultsVisible;
-      }, { timeout: MANUAL_SECURITY_WAIT_MS }).then(() => true).catch(() => false);
-      if (!cleared) {
-        result.status = 'manual_security_check_not_completed';
-        result.security_provider = 'Imperva Incapsula';
-        result.security_incident_id = html.match(/incident_id=([^&"\\s]+)/i)?.[1] || null;
-        await fs.writeFile(OUT + '/' + destination.code + '-' + outbound + '-security-check.html', html);
-        await page.screenshot({ path: OUT + '/' + destination.code + '-' + outbound + '-security-check.png', fullPage: true }).catch(() => {});
-        result.diagnostics = pageState;
-        return result;
-      }
-      result.manual_security_check_completed = true;
-      pageState = await diagnostics(page);
-      html = await page.content().catch(() => '');
-      pageSnapshot = await page.evaluate(() => ({
-        readyState: document.readyState,
-        bodyTextLength: document.body?.innerText?.length || 0,
-        bodyHtmlLength: document.body?.innerHTML?.length || 0,
-        scriptCount: document.scripts.length,
-        resourceCount: performance.getEntriesByType('resource').length
-      })).catch(() => null);
-      result.search_page_diagnostics = {
-        url: pageState.url, title: pageState.title,
-        body: pageState.body.slice(0, 7000),
-        buttons: pageState.buttons.slice(0, 60)
-      };
-      result.page_snapshot = pageSnapshot;
-    } else if (hasSecurityChallenge()) {
+    if (hasSecurityChallenge()) {
       result.status = 'site_security_check_required';
       result.security_provider = 'Imperva Incapsula';
       result.security_incident_id = html.match(/incident_id=([^&"\\s]+)/i)?.[1] || null;
@@ -580,7 +541,7 @@ async function main() {
         results.push(row);
         completedSearches++;
         console.log(row.status + ': ' + JSON.stringify({ outbound: row.selected_outbound, returning: row.selected_return, base_fare_total: row.base_fare_total, total_text: row.total_text, error: row.error, stage: row.fare_capture_stage }));
-        if (row.status === 'site_security_check_required' || row.status === 'manual_security_check_not_completed') {
+        if (row.status === 'site_security_check_required') {
           blockedBySecurity = true;
           console.error('Air Haifa requires a human security check; stopping further searches.');
           break;
