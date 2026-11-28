@@ -40,6 +40,7 @@ const BAGGAGE = {
   source: 'https://airhaifa.com/travelinfo-he/baggage-information'
 };
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const SEARCH_DELAY_MS = Math.max(0, Number.parseInt(process.env.SEARCH_DELAY_MS || '20000', 10) || 0);
 const dmy = iso => { const [y, m, d] = iso.split('-'); return d + '/' + m + '/' + y; };
 
 async function clickFirst(locator, timeout = 2500) {
@@ -452,7 +453,10 @@ async function main() {
           console.error('Air Haifa requires a human security check; stopping automated requests.');
           break;
         }
-        await wait(1500);
+        if (SEARCH_DELAY_MS > 0) {
+          console.log('Waiting ' + SEARCH_DELAY_MS + ' ms before the next Air Haifa search.');
+          await wait(SEARCH_DELAY_MS);
+        }
       }
       if (blockedBySecurity) break;
     }
