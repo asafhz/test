@@ -2,11 +2,7 @@ name: Air Haifa Summer 2027 Fare Search
 # Re-run after fixing the booking date picker automation.
 
 on:
-  # Temporary one-search validation for the canonical Hebrew results URL.
-  push:
-    branches: [master]
-    paths:
-      - 'scripts/search-airhaifa.mjs'
+  # Manual-only after the one-search URL validation.
   workflow_dispatch:
 
 permissions:
@@ -21,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      ADULTS: '1'
+      ADULTS: '2'
       CHILDREN: '0'
       INFANTS: '0'
       TEST_MODE: 'true'
