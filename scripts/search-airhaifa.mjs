@@ -55,7 +55,7 @@ const outboundArg = setting('outbound','OUTBOUND_DATE',null);
 const returnArg = setting('return','RETURN_DATE',null);
 const datePairsArg = setting('datePairs','DATE_PAIRS',null);
 function validIsoDate(value) {
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value || '')) return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return false;
   const date = new Date(value + 'T12:00:00Z');
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0,10) === value;
 }
@@ -105,7 +105,7 @@ const OUTBOUND_TO = setting('departureTo','DEPARTURE_TO','13:00');
 const RETURN_FROM = setting('returnFrom','RETURN_FROM','15:00');
 const RETURN_TO = setting('returnTo','RETURN_TO','19:00');
 function inTimeWindow(value, from, to) {
-  if (!value || !/^\\d{2}:\\d{2}$/.test(value)) return false;
+  if (!value || !/^\d{2}:\d{2}$/.test(value)) return false;
   return value >= from && value <= to;
 }
 
