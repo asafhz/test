@@ -6,9 +6,8 @@ const BASE = 'https://airhaifa.com';
 // Canonical Air Haifa booking-results URL supplied by the user.
 // Preserve this exact route shape for every destination/date/passenger search.
 const RESULTS_CURRENCY = 'EUR';
-const RESULTS_TRACKING_QUERY = 'utm_source=chatgpt.com';
 function buildSearchUrl(destination, outbound, returning) {
-  return `${BASE}/he/flight-results/HFA-${destination.code}/${outbound}/${returning}/${ADULTS}/${CHILDREN}/${INFANTS}/${RESULTS_CURRENCY}?${RESULTS_TRACKING_QUERY}`;
+  return `${BASE}/he/flight-results/HFA-${destination.code}/${outbound}/${returning}/${ADULTS}/${CHILDREN}/${INFANTS}/${RESULTS_CURRENCY}`;
 }
 const ALL_DESTINATIONS = [
   { code: 'LCA', baggageRegion: 'CYPRUS' },
