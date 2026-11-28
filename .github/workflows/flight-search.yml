@@ -26,6 +26,7 @@ jobs:
       ADULTS: '2'
       CHILDREN: '0'
       INFANTS: '0'
+      SEARCH_DELAY_MS: '20000'
       HEADLESS: 'true'
     steps:
       - name: Checkout
