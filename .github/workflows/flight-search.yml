@@ -15,8 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: airhaifa-one-date-validation
-  cancel-in-progress: true
+  group: airhaifa-live-search
+  cancel-in-progress: false
 
 jobs:
   search:
