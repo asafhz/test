@@ -2,8 +2,12 @@ name: Air Haifa Summer 2027 Fare Search
 # Re-run after fixing the booking date picker automation.
 
 on:
-  # Local persistent Playwright profile is required for the private-use test.
-  # Keep this workflow manual-only; fresh GitHub runners may be challenged.
+  # Run a diagnostic scan when the Air Haifa script or workflow changes.
+  push:
+    branches: [master]
+    paths:
+      - 'scripts/search-airhaifa.mjs'
+      - '.github/workflows/flight-search.yml'
   workflow_dispatch:
 
 permissions:
