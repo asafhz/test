@@ -7,10 +7,10 @@ A personal Playwright tool for monitoring round-trip fares from Haifa (HFA) to L
 Every search uses the user's specified official route shape:
 
 ```
-https://airhaifa.com/he/flight-results/HFA-ATH/2026-11-30/2026-11-30/1/0/0/EUR?utm_source=chatgpt.com
+https://airhaifa.com/he/flight-results/HFA-ATH/2026-11-30/2026-11-30/1/0/0/EUR
 ```
 
-The script changes only the destination, outbound/return dates and passenger counts for each scan. It keeps the `/he/flight-results/.../EUR?utm_source=chatgpt.com` structure. It does not use a guessed URL or the homepage date-picker form.
+The script changes only the destination, outbound/return dates and passenger counts for each scan. It keeps the `/he/flight-results/.../EUR` structure and does not append a tracking query string. It does not use a guessed URL or the homepage date-picker form.
 
 ## Run locally on Windows
 
