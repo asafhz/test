@@ -2,13 +2,8 @@ name: Air Haifa Summer 2027 Fare Search
 # Re-run after fixing the booking date picker automation.
 
 on:
-  push:
-    branches: [master]
-    paths:
-      - 'package.json'
-      - 'scripts/**'
-      - '.github/workflows/flight-search.yml'
-      - 'README.md'
+  # Manual-only. GitHub-hosted fresh browsers are challenged by Air Haifa;
+  # use the local Chrome/CDP workflow documented in README.md instead.
   workflow_dispatch:
 
 permissions:
