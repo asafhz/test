@@ -354,9 +354,14 @@ async function searchOne(context, destination, outbound, returning) {
       result.diagnostics = pageState;
       return result;
     }
-    const hasSecurityChallenge = () =>
-      /Incapsula_Resource|Additional security check is required|Imperva|incident_id=/i.test(html);
-    if (hasSecurityChallenge()) {
+    // Do not treat the mere presence of Imperva/Incapsula scripts or resource
+    // names in the normal site HTML as a block. Those can be loaded on every page.
+    // A challenge is reported only when its actual interstitial text/incident
+    // marker is present in the rendered document.
+    const securityEvidence = pageState.title + '\\n' + pageState.body + '\\n' + html;
+    const hasSecurityChallenge =
+      /Additional security check is required|Request unsuccessful|incident_id=|Incapsula_Resource\\/|This process is automatic|verify you are human|checking your browser/i.test(securityEvidence);
+    if (hasSecurityChallenge) {
       result.status = 'site_security_check_required';
       result.security_provider = 'Imperva Incapsula';
       result.security_incident_id = html.match(/incident_id=([^&"\\s]+)/i)?.[1] || null;
