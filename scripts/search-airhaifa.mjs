@@ -3,9 +3,26 @@ import path from 'node:path';
 import { firefox } from 'playwright';
 
 const BASE = 'https://airhaifa.com';
-// Canonical Air Haifa booking-results URL supplied by the user.
-// Preserve this exact route shape for every destination/date/passenger search.
 const RESULTS_CURRENCY = 'EUR';
+function parseArgs(argv) {
+  const values = {};
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (!token.startsWith('--')) continue;
+    const key = token.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    const value = argv[i + 1];
+    if (value && !value.startsWith('--')) { values[key] = value; i++; }
+    else values[key] = 'true';
+  }
+  return values;
+}
+const CLI = parseArgs(process.argv.slice(2));
+const setting = (key, env, fallback) => CLI[key] ?? process.env[env] ?? fallback;
+const ADULTS = Math.max(0, Number.parseInt(setting('adults','ADULTS','2'),10) || 0);
+const CHILDREN = Math.max(0, Number.parseInt(setting('children','CHILDREN','0'),10) || 0);
+const INFANTS = Math.max(0, Number.parseInt(setting('infants','INFANTS','0'),10) || 0);
+const PASSENGERS = ADULTS + CHILDREN + INFANTS;
+if (PASSENGERS < 1) throw new Error('At least one passenger is required');
 function buildSearchUrl(destination, outbound, returning) {
   return `${BASE}/he/flight-results/HFA-${destination.code}/${outbound}/${returning}/${ADULTS}/${CHILDREN}/${INFANTS}/${RESULTS_CURRENCY}`;
 }
@@ -15,11 +32,11 @@ const ALL_DESTINATIONS = [
   { code: 'ATH', baggageRegion: 'GREECE_BULGARIA' }
 ];
 const TEST_MODE = process.env.TEST_MODE !== 'false';
-const TEST_DESTINATION_CODE = process.env.TEST_DESTINATION || 'ATH';
+const TEST_DESTINATION_CODE = setting('destination','TEST_DESTINATION','ATH').toUpperCase();
 const DESTINATIONS = TEST_MODE
   ? ALL_DESTINATIONS.filter(destination => destination.code === TEST_DESTINATION_CODE)
   : ALL_DESTINATIONS;
-if (DESTINATIONS.length === 0) throw new Error('TEST_DESTINATION is not a configured Air Haifa destination');
+if (DESTINATIONS.length === 0) throw new Error('destination must be one of LCA, PFO or ATH');
 // Published Air Haifa baggage rates (USD, per passenger, per flight).
 // Keep rates grouped by destination region so adding a route only requires
 // assigning its baggageRegion above. Live prices can differ by flight/date.
@@ -34,13 +51,32 @@ const ALL_DATES = [
   ['2027-08-08', '2027-08-12'], ['2027-08-09', '2027-08-13']
 ];
 const TEST_DATE_PAIRS = [['2026-11-30', '2026-11-30']];
-const DATES = TEST_MODE ? TEST_DATE_PAIRS : ALL_DATES;
+const outboundArg = setting('outbound','OUTBOUND_DATE',null);
+const returnArg = setting('return','RETURN_DATE',null);
+const datePairsArg = setting('datePairs','DATE_PAIRS',null);
+function validIsoDate(value) {
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value || '')) return false;
+  const date = new Date(value + 'T12:00:00Z');
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0,10) === value;
+}
+let DATES;
+if (datePairsArg) {
+  DATES = datePairsArg.split(',').map(pair => pair.trim().split(':'));
+} else if (outboundArg || returnArg) {
+  if (!validIsoDate(outboundArg) || !validIsoDate(returnArg)) {
+    throw new Error('Pass both --outbound YYYY-MM-DD and --return YYYY-MM-DD (or OUTBOUND_DATE and RETURN_DATE).');
+  }
+  DATES = [[outboundArg, returnArg]];
+} else {
+  DATES = TEST_MODE ? TEST_DATE_PAIRS : ALL_DATES;
+}
+for (const pair of DATES) {
+  if (pair.length !== 2 || !validIsoDate(pair[0]) || !validIsoDate(pair[1]) || pair[1] < pair[0]) {
+    throw new Error('Invalid date pair. Use YYYY-MM-DD for outbound and return dates; return must not precede outbound.');
+  }
+}
 const OUT = 'results';
-const ADULTS = Math.max(0, Number.parseInt(process.env.ADULTS || '2', 10) || 0);
-const CHILDREN = Math.max(0, Number.parseInt(process.env.CHILDREN || '0', 10) || 0);
-const INFANTS = Math.max(0, Number.parseInt(process.env.INFANTS || '0', 10) || 0);
-const PASSENGERS = ADULTS + CHILDREN + INFANTS;
-if (PASSENGERS < 1) throw new Error('At least one passenger is required');
+
 // Air Haifa publishes indicative Cyprus baggage prices per passenger, per flight.
 // Prices vary by flight and are re-priced live during booking; keep them separate
 // from the pre-passenger fare total and label the calculation as an estimate.
@@ -64,6 +100,14 @@ const PROFILE_DIR = path.resolve(process.env.BROWSER_PROFILE_DIR || '.airhaifa-p
 const ALLOW_MANUAL_SECURITY_CHECK = !HEADLESS;
 const MANUAL_SECURITY_WAIT_MS = Math.max(10000, Number.parseInt(process.env.MANUAL_SECURITY_WAIT_MS || '180000', 10) || 180000);
 const dmy = iso => { const [y, m, d] = iso.split('-'); return d + '/' + m + '/' + y; };
+const OUTBOUND_FROM = setting('departureFrom','DEPARTURE_FROM','10:00');
+const OUTBOUND_TO = setting('departureTo','DEPARTURE_TO','13:00');
+const RETURN_FROM = setting('returnFrom','RETURN_FROM','15:00');
+const RETURN_TO = setting('returnTo','RETURN_TO','19:00');
+function inTimeWindow(value, from, to) {
+  if (!value || !/^\\d{2}:\\d{2}$/.test(value)) return false;
+  return value >= from && value <= to;
+}
 
 async function clickFirst(locator, timeout = 2500) {
   try {
@@ -375,7 +419,7 @@ async function searchOne(context, destination, outbound, returning) {
     await wait(1200);
     result.page = page.url();
     result.outbound_options = await readFlightOptions(page);
-    const outboundChoices = result.outbound_options.filter(x => x.price && x.departure_time && x.arrival_time);
+    const outboundChoices = result.outbound_options.filter(x => x.price && x.departure_time && x.arrival_time && inTimeWindow(x.departure_time, OUTBOUND_FROM, OUTBOUND_TO));
     if (!outboundChoices.length) {
       result.status = 'outbound_flights_not_parsed';
       result.diagnostics = await diagnostics(page);
@@ -392,6 +436,7 @@ async function searchOne(context, destination, outbound, returning) {
       await page.screenshot({ path: OUT + '/' + destination.code + '-' + outbound + '-not-parsed.png', fullPage: true }).catch(() => {});
       return result;
     }
+    result.options = [];
     const cheapestOutbound = [...outboundChoices].sort((a, b) => a.price - b.price)[0];
     result.selected_outbound = cheapestOutbound;
     await page.locator('.flightChoice_select').nth(cheapestOutbound.index).click({ timeout: 7000 });
@@ -405,7 +450,7 @@ async function searchOne(context, destination, outbound, returning) {
     await wait(1500);
 
     result.return_options = await readFlightOptions(page);
-    const returnChoices = result.return_options.filter(x => x.price && x.departure_time && x.arrival_time);
+    const returnChoices = result.return_options.filter(x => x.price && x.departure_time && x.arrival_time && inTimeWindow(x.departure_time, RETURN_FROM, RETURN_TO));
     if (!returnChoices.length) {
       result.status = 'return_flights_not_parsed';
       result.diagnostics = await diagnostics(page);
@@ -413,6 +458,16 @@ async function searchOne(context, destination, outbound, returning) {
     }
     const cheapestReturn = [...returnChoices].sort((a, b) => a.price - b.price)[0];
     result.selected_return = cheapestReturn;
+    result.options = outboundChoices.flatMap(out => returnChoices.map(ret => ({
+      outbound_flight: out.flight_number, outbound_time: out.departure_time,
+      outbound_arrival: out.arrival_time, outbound_price: out.price,
+      return_flight: ret.flight_number, return_time: ret.departure_time,
+      return_arrival: ret.arrival_time, return_price: ret.price,
+      displayed_legs_sum: Math.round((out.price + ret.price) * 100) / 100,
+      currency: 'EUR',
+      booking_url: searchUrl,
+      booking_link_note: 'Opens the exact Air Haifa flight-results search. Select this outbound/return pair on the airline site to continue; flight selections are not encoded in the URL.'
+    })).sort((a,b) => a.displayed_legs_sum - b.displayed_legs_sum));
     await page.locator('.flightChoice_select').nth(cheapestReturn.index).click({ timeout: 7000 });
     await wait(2500);
 
@@ -469,6 +524,7 @@ async function searchOne(context, destination, outbound, returning) {
     result.baggage_estimate_separate = result.baggage.estimated_cost;
     result.baggage_estimate_currency = BAGGAGE.currency;
     result.booking_url = page.url();
+    result.selected_option_booking_url = searchUrl;
 
     if (!cheapestOutbound.flight_number || !cheapestReturn.flight_number ||
         result.base_fare_total === null || !fareSnapshot.totalVisible ||
@@ -479,6 +535,8 @@ async function searchOne(context, destination, outbound, returning) {
       return result;
     }
     result.outbound_departure_time = cheapestOutbound.departure_time;
+    result.departure_time_filter = { from: OUTBOUND_FROM, to: OUTBOUND_TO };
+    result.return_time_filter = { from: RETURN_FROM, to: RETURN_TO };
     result.return_departure_time = cheapestReturn.departure_time;
     result.outbound_arrival_time = cheapestOutbound.arrival_time;
     result.return_arrival_time = cheapestReturn.arrival_time;
@@ -568,7 +626,8 @@ async function main() {
   const lines = [
     TEST_MODE ? '# Air Haifa – Single Search Test' : '# Air Haifa – Summer 2027', '',
     'Generated: ' + report.generated_at,
-    'Passengers: ' + ADULTS + ' adult(s), ' + CHILDREN + ' child(ren), ' + INFANTS + ' infant(s). Base fare before passenger details; baggage estimate shown separately.', '',
+    'Passengers: ' + ADULTS + ' adult(s), ' + CHILDREN + ' child(ren), ' + INFANTS + ' infant(s). Base fare before passenger details; baggage estimate shown separately.',
+    'Departure window: ' + OUTBOUND_FROM + '–' + OUTBOUND_TO + '; return window: ' + RETURN_FROM + '–' + RETURN_TO, '',
     'Test mode: ' + TEST_MODE,
     'Searches attempted: ' + results.length + ' / ' + totalSearches,
     'Verified round-trip offers: ' + candidates.length,
@@ -581,7 +640,16 @@ async function main() {
     ...results.map(row => '| ' + row.destination + ' | ' + row.outbound + ' → ' + row.return + ' | ' +
       row.status + ' | ' + (row.selected_outbound ? row.selected_outbound.departure_time + ' / ' + row.outbound_price : '—') +
       ' | ' + (row.selected_return ? row.selected_return.departure_time + ' / ' + row.return_price : '—') +
-      ' | ' + (row.base_fare_total != null ? row.currency + ' ' + row.base_fare_total : '—') + ' |')
+      ' | ' + (row.base_fare_total != null ? row.currency + ' ' + row.base_fare_total : '—') + ' |'),
+    '',
+    '## All time-window matches',
+    ...results.flatMap(row => (row.options || []).map((option, index) =>
+      '- ' + row.destination + ' ' + row.outbound + ' → ' + row.return +
+      ' · Out ' + option.outbound_time + ' (' + option.outbound_flight + ')' +
+      ' · Back ' + option.return_time + ' (' + option.return_flight + ')' +
+      ' · Displayed legs sum: EUR ' + option.displayed_legs_sum +
+      ' · [Open Air Haifa results](' + option.booking_url + ')'
+    ))
   ];
   const markdown = lines.join('\n');
   await fs.writeFile(OUT + '/summary.md', markdown);
