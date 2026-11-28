@@ -95,7 +95,7 @@ const SEARCH_DELAY_MS = Math.max(0, Number.parseInt(process.env.SEARCH_DELAY_MS 
 // GitHub Actions explicitly sets HEADLESS=true in the workflow.
 // Local runs are visible by default so a human can complete a site security check.
 // CI can explicitly set HEADLESS=true, but fresh cloud sessions may be challenged.
-const HEADLESS = process.env.HEADLESS === 'true';
+const HEADLESS = String(setting('headless','HEADLESS','true')).toLowerCase() !== 'false';
 const PROFILE_DIR = path.resolve(process.env.BROWSER_PROFILE_DIR || '.airhaifa-playwright-profile');
 const dmy = iso => { const [y, m, d] = iso.split('-'); return d + '/' + m + '/' + y; };
 const OUTBOUND_FROM = setting('departureFrom','DEPARTURE_FROM','10:00');
