@@ -4,6 +4,8 @@ import { chromium } from 'playwright';
 
 const BASE = 'https://airhaifa.com';
 const DESTINATIONS = [
+  { code: 'LCA', baggageRegion: 'CYPRUS' },
+  { code: 'PFO', baggageRegion: 'CYPRUS' },
   { code: 'ATH', baggageRegion: 'GREECE_BULGARIA' }
 ];
 // Published Air Haifa baggage rates (USD, per passenger, per flight).
@@ -13,8 +15,12 @@ const BAGGAGE_RATES = {
   CYPRUS: { checkedUsdPerFlight: 55, trolleyUsdPerFlight: 32 },
   GREECE_BULGARIA: { checkedUsdPerFlight: 75, trolleyUsdPerFlight: 43 }
 };
-// One-night live validation window for 2 adults (Nov 29–30, 2026).
-const DATES = [['2026-11-29', '2026-11-30']];
+const DATES = [
+  ['2027-07-18', '2027-07-22'], ['2027-07-19', '2027-07-23'],
+  ['2027-07-25', '2027-07-29'], ['2027-07-26', '2027-07-30'],
+  ['2027-08-01', '2027-08-05'], ['2027-08-02', '2027-08-06'],
+  ['2027-08-08', '2027-08-12'], ['2027-08-09', '2027-08-13']
+];
 const OUT = 'results';
 const ADULTS = Math.max(0, Number.parseInt(process.env.ADULTS || '2', 10) || 0);
 const CHILDREN = Math.max(0, Number.parseInt(process.env.CHILDREN || '0', 10) || 0);
@@ -287,6 +293,15 @@ async function searchOne(browser, destination, outbound, returning) {
       result.diagnostics = pageState;
       return result;
     }
+    if (/Incapsula_Resource|Additional security check is required|Imperva|incident_id=/i.test(html)) {
+      result.status = 'site_security_check_required';
+      result.security_provider = 'Imperva Incapsula';
+      result.security_incident_id = html.match(/incident_id=([^&"\\s]+)/i)?.[1] || null;
+      await fs.writeFile(OUT + '/' + destination.code + '-' + outbound + '-security-check.html', html);
+      await page.screenshot({ path: OUT + '/' + destination.code + '-' + outbound + '-security-check.png', fullPage: true }).catch(() => {});
+      result.diagnostics = pageState;
+      return result;
+    }
     if (!pageState.body.trim()) {
       result.status = 'blank_results_page';
       await fs.writeFile(OUT + '/' + destination.code + '-' + outbound + '-blank-page.html', html);
@@ -424,6 +439,7 @@ async function main() {
   await fs.mkdir(OUT, { recursive: true });
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
   const results = [];
+  let blockedBySecurity = false;
   try {
     for (const destination of DESTINATIONS) {
       for (const [outbound, returning] of DATES) {
@@ -431,8 +447,14 @@ async function main() {
         const row = await searchOne(browser, destination, outbound, returning);
         results.push(row);
         console.log(row.status + ': ' + JSON.stringify({ outbound: row.selected_outbound, returning: row.selected_return, base_fare_total: row.base_fare_total, total_text: row.total_text, error: row.error, stage: row.fare_capture_stage }));
+        if (row.status === 'site_security_check_required') {
+          blockedBySecurity = true;
+          console.error('Air Haifa requires a human security check; stopping automated requests.');
+          break;
+        }
         await wait(1500);
       }
+      if (blockedBySecurity) break;
     }
   } finally {
     await browser.close();
@@ -448,8 +470,11 @@ async function main() {
     generated_at: new Date().toISOString(), origin: 'HFA',
     destinations: DESTINATIONS.map(x => x.code), passengers: { adults: ADULTS, children: CHILDREN, infants: INFANTS, total: PASSENGERS },
     baggage_included: false, baggage: BAGGAGE, coupon_applied: false, date_pairs: DATES,
+    security_blocked: blockedBySecurity,
     cheapest_verified_offer: candidates[0] || null,
-    warning: 'Base fare is captured from the flight-selection summary before passenger details. Baggage is calculated separately using the rate table for each destination region; estimates are not live quotes and actual prices vary by flight/date. No booking or payment is performed.',
+    warning: blockedBySecurity
+      ? 'Air Haifa presented an Imperva/Incapsula human security challenge to the automated browser. No fare was read; this is not evidence that flights are unavailable. Complete the check in a normal browser and retry.'
+      : 'Base fare is captured from the flight-selection summary before passenger details. Baggage is calculated separately using the rate table for each destination region; estimates are not live quotes and actual prices vary by flight/date. No booking or payment is performed.',
     results
   };
   await fs.writeFile(OUT + '/results.json', JSON.stringify(report, null, 2));
@@ -472,7 +497,8 @@ async function main() {
     'Searches attempted: ' + results.length,
     'Verified round-trip offers: ' + candidates.length,
     'Statuses: ' + JSON.stringify(counts),
-    candidates[0] ? 'Lowest verified base fare: ' + candidates[0].currency + ' ' + candidates[0].amount + ' – ' + candidates[0].destination + ', ' + candidates[0].outbound + ' to ' + candidates[0].return : 'No verified round-trip offer extracted.',
+    blockedBySecurity ? 'Blocked: Air Haifa requires human security verification; no fare data was captured.' :
+      (candidates[0] ? 'Lowest verified base fare: ' + candidates[0].currency + ' ' + candidates[0].amount + ' – ' + candidates[0].destination + ', ' + candidates[0].outbound + ' to ' + candidates[0].return : 'No verified round-trip offer extracted.'),
     '', report.warning, '',
     '| Destination | Dates | Status | Outbound | Return | Base fare |',
     '|---|---|---|---|---|---|',
