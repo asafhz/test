@@ -2,12 +2,8 @@ name: Air Haifa Summer 2027 Fare Search
 # Re-run after fixing the booking date picker automation.
 
 on:
-  # Run a single validation whenever the search script or this workflow changes.
-  push:
-    branches: [master]
-    paths:
-      - 'scripts/search-airhaifa.mjs'
-      - '.github/workflows/flight-search.yml'
+  # Local persistent Playwright profile is required for the private-use test.
+  # Keep this workflow manual-only; fresh GitHub runners may be challenged.
   workflow_dispatch:
 
 permissions:
@@ -22,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      ADULTS: '1'
+      ADULTS: '2'
       CHILDREN: '0'
       INFANTS: '0'
       TEST_MODE: 'true'
