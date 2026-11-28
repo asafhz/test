@@ -23,8 +23,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      ADULTS: '1'
+      ADULTS: '2'
       CHILDREN: '0'
+      INFANTS: '0'
       HEADLESS: 'true'
     steps:
       - name: Checkout
