@@ -268,21 +268,21 @@ function parsePrice(value) {
 async function readFlightOptions(page) {
   return page.evaluate(() => {
     const buttons = [...document.querySelectorAll('.flightChoice_select')];
-    function numericPrice(value) {
+    const timePattern = /\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g;
+    const priceSelector = '[data-flightsprice], [data-price], [data-fare], [class*="price" i], [class*="fare" i], [class*="amount" i]';
+    function parsePrice(value, allowBareNumber = false) {
       if (value == null) return null;
-      let raw = String(value).trim().replace(/[^\d,.-]/g, '');
-      if (!raw || !/\d/.test(raw)) return null;
+      const text = String(value).trim();
+      let match = text.match(/(?:€|EUR)\s*([\d][\d.,]*)|([\d][\d.,]*)\s*(?:€|EUR)/i);
+      let raw = match ? (match[1] || match[2]) : (allowBareNumber && /^[\d][\d.,]*$/.test(text) ? text : '');
+      if (!raw) return null;
       const comma = raw.lastIndexOf(',');
       const dot = raw.lastIndexOf('.');
       if (comma >= 0 && dot >= 0) {
-        raw = comma > dot
-          ? raw.replace(/\./g, '').replace(',', '.')
-          : raw.replace(/,/g, '');
+        raw = comma > dot ? raw.replace(/\./g, '').replace(',', '.') : raw.replace(/,/g, '');
       } else if (comma >= 0) {
         const decimals = raw.length - comma - 1;
-        raw = decimals > 0 && decimals <= 2
-          ? raw.replace(',', '.')
-          : raw.replace(/,/g, '');
+        raw = decimals > 0 && decimals <= 2 ? raw.replace(',', '.') : raw.replace(/,/g, '');
       } else if ((raw.match(/\./g) || []).length > 1) {
         const last = raw.lastIndexOf('.');
         raw = raw.slice(0, last).replace(/\./g, '') + raw.slice(last);
@@ -290,35 +290,78 @@ async function readFlightOptions(page) {
       const amount = Number(raw);
       return Number.isFinite(amount) && amount > 0 && amount < 10000 ? amount : null;
     }
+    function attrs(el) {
+      return Object.fromEntries([...el.attributes].map(a => [a.name, a.value]).slice(0, 30));
+    }
     return buttons.map((button, index) => {
-      let card = button;
-      for (let depth = 0; depth < 10 && card; depth++, card = card.parentElement) {
-        const title = card.querySelector('.flightItem_title');
-        const priceNode = card.querySelector('[data-flightsprice]') ||
-          (card.hasAttribute('data-flightsprice') ? card : null);
-        if (title && priceNode) break;
+      // Find the smallest ancestor representing exactly one flight choice and one title.
+      // The previous "title + any price descendant" condition could climb to a
+      // gallery-wide wrapper and duplicate the same first flight across all buttons.
+      let card = null;
+      let node = button.parentElement;
+      const ancestorTrace = [];
+      for (let depth = 0; node && depth < 12; depth++, node = node.parentElement) {
+        const buttonCount = node.querySelectorAll('.flightChoice_select').length + (node.matches('.flightChoice_select') ? 1 : 0);
+        const titleCount = node.querySelectorAll('.flightItem_title').length + (node.matches('.flightItem_title') ? 1 : 0);
+        if (ancestorTrace.length < 8) ancestorTrace.push({
+          tag: node.tagName, className: String(node.className || '').slice(0, 180),
+          button_count: buttonCount, title_count: titleCount,
+          text: (node.innerText || '').trim().slice(0, 300)
+        });
+        if (buttonCount === 1 && titleCount === 1) {
+          card = node;
+          break;
+        }
       }
-      if (!card) return null;
+      const buttonText = (button.innerText || button.textContent || '').trim();
+      if (!card) {
+        return {
+          index, unresolved_card: true, button_text: buttonText,
+          button_attrs: attrs(button), ancestor_trace: ancestorTrace,
+          price: null, departure_time: null, arrival_time: null
+        };
+      }
       const title = card.querySelector('.flightItem_title');
-      const titleText = (title?.innerText || '').trim();
-      const cardText = (card.innerText || '').trim();
-      const priceNode = card.querySelector('[data-flightsprice]') ||
-        (card.hasAttribute('data-flightsprice') ? card : null);
-      const rawPrice = priceNode?.getAttribute('data-flightsprice') || priceNode?.innerText || '';
-      const titleTimes = titleText.match(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g) || [];
-      const cardTimes = cardText.match(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g) || [];
-      // Some site layouts show the times outside .flightItem_title.
-      // Prefer the title's order, then add any additional times from the full card.
+      const titleText = (title?.innerText || title?.textContent || '').trim();
+      const cardText = (card.innerText || card.textContent || '').trim();
+      const titleTimes = titleText.match(timePattern) || [];
+      const cardTimes = cardText.match(timePattern) || [];
       const times = [...new Set([...titleTimes, ...cardTimes])];
       const flightNumber = (titleText + ' ' + cardText).match(/\b[A-Z]\d{3,5}\b/)?.[0] || null;
+
+      const priceNodes = [...card.querySelectorAll(priceSelector)];
+      if (button.matches(priceSelector)) priceNodes.unshift(button);
+      const priceEvidence = priceNodes.slice(0, 12).map(el => ({
+        tag: el.tagName, className: String(el.className || '').slice(0, 160),
+        text: (el.innerText || el.textContent || '').trim().slice(0, 160),
+        attrs: attrs(el)
+      }));
+      let price = null;
+      let rawPrice = '';
+      for (const el of priceNodes) {
+        const dataValue = el.getAttribute('data-flightsprice') ||
+          el.getAttribute('data-price') || el.getAttribute('data-fare');
+        const text = (el.innerText || el.textContent || '').trim();
+        const parsed = parsePrice(dataValue, true) ?? parsePrice(text, /^[\d][\d.,]*$/.test(text));
+        if (parsed != null) {
+          price = parsed;
+          rawPrice = dataValue || text;
+          break;
+        }
+      }
+      const legacyPriceNode = priceNodes.find(el => el.hasAttribute('data-flightsprice'));
       return {
         index, flight_number: flightNumber,
         departure_time: times[0] || null, arrival_time: times[1] || null,
         time_matches: times,
-        price: numericPrice(rawPrice), raw_price: String(rawPrice).trim().slice(0, 100),
-        title: titleText, text: cardText.slice(0, 1200)
+        price, raw_price: String(rawPrice).slice(0, 100),
+        title: titleText, text: cardText.slice(0, 1200),
+        card_class: String(card.className || '').slice(0, 200),
+        button_text: buttonText, button_attrs: attrs(button),
+        legacy_data_price: legacyPriceNode ? legacyPriceNode.getAttribute('data-flightsprice') : null,
+        price_evidence: priceEvidence
       };
-    }).filter(Boolean);
+    });
   });
 }
 async function searchOne(context, destination, outbound, returning) {
