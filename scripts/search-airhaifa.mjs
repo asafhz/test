@@ -3,6 +3,13 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 
 const BASE = 'https://airhaifa.com';
+// Canonical Air Haifa booking-results URL supplied by the user.
+// Preserve this exact route shape for every destination/date/passenger search.
+const RESULTS_CURRENCY = 'EUR';
+const RESULTS_TRACKING_QUERY = 'utm_source=chatgpt.com';
+function buildSearchUrl(destination, outbound, returning) {
+  return `${BASE}/he/flight-results/HFA-${destination.code}/${outbound}/${returning}/${ADULTS}/${CHILDREN}/${INFANTS}/${RESULTS_CURRENCY}?${RESULTS_TRACKING_QUERY}`;
+}
 const ALL_DESTINATIONS = [
   { code: 'LCA', baggageRegion: 'CYPRUS' },
   { code: 'PFO', baggageRegion: 'CYPRUS' },
@@ -27,7 +34,7 @@ const ALL_DATES = [
   ['2027-08-01', '2027-08-05'], ['2027-08-02', '2027-08-06'],
   ['2027-08-08', '2027-08-12'], ['2027-08-09', '2027-08-13']
 ];
-const TEST_DATE_PAIRS = [['2026-11-29', '2026-11-30']];
+const TEST_DATE_PAIRS = [['2026-11-30', '2026-11-30']];
 const DATES = TEST_MODE ? TEST_DATE_PAIRS : ALL_DATES;
 const OUT = 'results';
 const ADULTS = Math.max(0, Number.parseInt(process.env.ADULTS || '2', 10) || 0);
@@ -275,12 +282,8 @@ async function searchOne(context, destination, outbound, returning) {
     page: searchUrl, search_url: searchUrl
   };
   try {
-    // Initialize the airline's main site first, then enter the deep results route.
-    const homeResponse = await page.goto(BASE + '/', { waitUntil: 'domcontentloaded', timeout: 45000 });
-    result.home_http_status = homeResponse?.status() ?? null;
-    await page.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
-    await wait(2500);
-
+    // Always open the canonical Air Haifa Hebrew flight-results URL directly.
+    // Do not use the homepage form or the older incomplete results URL shape.
     const response = await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
     result.http_status = response?.status() ?? null;
     result.final_response_url = response?.url() || null;
