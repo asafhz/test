@@ -57,8 +57,10 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const SEARCH_DELAY_MS = Math.max(0, Number.parseInt(process.env.SEARCH_DELAY_MS || '20000', 10) || 0);
 // Local/private runs default to a visible browser so a human can complete any site check.
 // GitHub Actions explicitly sets HEADLESS=true in the workflow.
+// Local runs are visible by default so a human can complete a site security check.
+// CI can explicitly set HEADLESS=true, but fresh cloud sessions may be challenged.
 const HEADLESS = process.env.HEADLESS === 'true';
-// When running visibly, allow a human to complete any security check in the browser.
+const PROFILE_DIR = path.resolve(process.env.BROWSER_PROFILE_DIR || '.airhaifa-playwright-profile');
 const ALLOW_MANUAL_SECURITY_CHECK = !HEADLESS;
 const MANUAL_SECURITY_WAIT_MS = Math.max(10000, Number.parseInt(process.env.MANUAL_SECURITY_WAIT_MS || '180000', 10) || 180000);
 const dmy = iso => { const [y, m, d] = iso.split('-'); return d + '/' + m + '/' + y; };
@@ -493,10 +495,16 @@ async function searchOne(context, destination, outbound, returning) {
 }
 async function main() {
   await fs.mkdir(OUT, { recursive: true });
-  // Run a regular, full Playwright-controlled browser. Set HEADLESS=false for
-  // a visible window and optional manual completion of a human security check.
-  const browser = await chromium.launch({ headless: HEADLESS, args: ['--no-sandbox'] });
-  const context = await browser.newContext({ locale: 'he-IL', timezoneId: 'Asia/Jerusalem' });
+  // A persistent Playwright-owned profile keeps cookies/session between local runs.
+  // This is normal browser automation; any human security check must be completed by the user.
+  const context = await chromium.launchPersistentContext(PROFILE_DIR, {
+    headless: HEADLESS,
+    locale: 'he-IL',
+    timezoneId: 'Asia/Jerusalem',
+    args: ['--no-sandbox']
+  });
+  console.log('Using persistent Playwright profile: ' + PROFILE_DIR);
+  console.log('Browser mode: ' + (HEADLESS ? 'headless' : 'visible'));
   const results = [];
   let blockedBySecurity = false;
   let completedSearches = 0;
@@ -523,7 +531,7 @@ async function main() {
       if (blockedBySecurity) break;
     }
   } finally {
-    await browser.close();
+    await context.close();
   }
   const candidates = results.filter(row => row.status === 'verified_offer').map(row => ({
     destination: row.destination, outbound: row.outbound, return: row.return,
