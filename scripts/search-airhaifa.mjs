@@ -130,11 +130,16 @@ async function selectTripDates(page, outbound, returning) {
     }));
   }
 
-  async function selectCalendarDate(iso, reopen = false) {
-    if (reopen && !(await page.locator('[role="grid"]').count())) {
-      const returnTrigger = page.getByRole('button', { name: /בחירת תאריך חזרה|Return date/i }).first();
-      if (await returnTrigger.count()) await returnTrigger.click({ timeout: 5000 }).catch(() => {});
-      else await trigger.click({ timeout: 5000 }).catch(() => {});
+  async function selectCalendarDate(iso, inputIndex) {
+    // Explicitly activate the corresponding date input. The date picker keeps
+    // its calendar mounted after the first selection, so merely checking for
+    // an open grid leaves the departure field active and overwrites it.
+    if (await inputs.count() > inputIndex) {
+      await inputs.nth(inputIndex).click({ timeout: 5000 }).catch(() => {});
+      await wait(200);
+    }
+    if (!(await page.locator('[role="grid"]').count())) {
+      await (inputIndex === 1 ? inputs.nth(1) : trigger).click({ timeout: 5000 }).catch(() => {});
       await wait(250);
     }
     const targetMonth = monthLabel(iso);
@@ -160,9 +165,9 @@ async function selectTripDates(page, outbound, returning) {
     return { ok: true, targetMonth, day, values };
   }
 
-  const first = await selectCalendarDate(outbound);
+  const first = await selectCalendarDate(outbound, 0);
   if (!first.ok) return { ok: false, reason: 'outbound_calendar_selection_failed', expected: [expectedOutbound, expectedReturn], state: { first, months: await visibleMonths() } };
-  const second = await selectCalendarDate(returning, true);
+  const second = await selectCalendarDate(returning, 1);
   if (!second.ok) return { ok: false, reason: 'return_calendar_selection_failed', expected: [expectedOutbound, expectedReturn], state: { first, second, months: await visibleMonths() } };
 
   const values = await inputs.evaluateAll(nodes => nodes.map(n => n.value)).catch(() => []);
@@ -233,24 +238,70 @@ async function searchOne(browser, destination, outbound, returning) {
     page: destination.url
   };
   try {
-    // Air Haifa's results route encodes origin, destination, dates and passenger
-    // count in the URL. Use it directly instead of manipulating the React
-    // calendar: the old date-picker logic wrote both clicks into the first field.
-    const searchUrl = BASE + '/flight-results/HFA-' + destination.code + '/' +
-      outbound + '/' + returning + '/' + PASSENGERS + '/';
-    result.search_url = searchUrl;
-    await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    // Use Air Haifa's supported booking form on the destination landing page.
+    // The guessed /flight-results URL is not a real route (it returns HTTP 404).
+    await page.goto(destination.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await page.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
     for (const consent of [/מקובל עליי/, /אישור/, /קבל הכל/, /Accept all/i]) {
       await clickFirst(page.getByRole('button', { name: consent }));
     }
-    await wait(4500);
-    result.page = page.url();
-    const expectedPath = '/flight-results/HFA-' + destination.code + '/' +
-      outbound + '/' + returning + '/' + PASSENGERS + '/';
-    if (!new URL(result.page).pathname.endsWith(expectedPath)) {
-      result.status = 'search_url_date_or_passenger_mismatch';
+    await wait(1800);
+
+    result.origin_selected = await chooseRoute(page, /מאיפה|מוצא|from/i, 'HFA');
+    result.destination_selected = await chooseRoute(page, /לאן|יעד|to/i, destination.code);
+    if (!result.origin_selected || !result.destination_selected) {
+      result.status = 'route_selection_not_verified';
       result.diagnostics = await diagnostics(page);
+      return result;
+    }
+
+    result.date_selection = await selectTripDates(page, outbound, returning);
+    result.selected_date_values = result.date_selection.state;
+    if (!result.date_selection.ok) {
+      result.status = 'date_selection_not_verified';
+      result.diagnostics = await diagnostics(page);
+      console.log('DATE_SELECTION_DIAGNOSTICS ' + JSON.stringify({
+        destination: destination.code, outbound, returning,
+        selection: result.date_selection, diagnostics: result.diagnostics
+      }));
+      return result;
+    }
+
+    // Ensure the selected passenger count is reflected in the form.
+    const passengerButton = page.getByRole('button', { name: /נוסע|Traveler|Travelers/i }).first();
+    if (await passengerButton.count()) {
+      const passengerText = await passengerButton.innerText().catch(() => '');
+      const currentAdults = Number(passengerText.match(/\\d+/)?.[0] || 1);
+      if (currentAdults !== ADULTS || CHILDREN > 0) {
+        await passengerButton.click({ timeout: 5000 }).catch(() => {});
+        await wait(250);
+        const adultPlus = page.getByRole('button', { name: /מבוגרים.*\+|Adults.*\+/i }).first();
+        for (let i = currentAdults; i < ADULTS; i++) await clickFirst(adultPlus);
+        const childPlus = page.getByRole('button', { name: /ילדים.*\+|Children.*\+/i }).first();
+        for (let i = 0; i < CHILDREN; i++) await clickFirst(childPlus);
+      }
+    }
+
+    const searchButton = page.getByRole('button', { name: /חיפוש טיסה|Search flights|Find flights/i }).first();
+    if (!(await clickFirst(searchButton, 9000))) {
+      result.status = 'search_button_missing';
+      result.diagnostics = await diagnostics(page);
+      return result;
+    }
+    await wait(1200);
+    await page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
+    await wait(6500);
+    result.page = page.url();
+    result.search_url = result.page;
+    const pageState = await diagnostics(page);
+    result.search_page_diagnostics = {
+      url: pageState.url, title: pageState.title,
+      body: pageState.body.slice(0, 5000),
+      buttons: pageState.buttons.slice(0, 50)
+    };
+    if (/^404|הדף הזה כבר טס|page not found/i.test(pageState.body)) {
+      result.status = 'search_results_route_404';
+      result.diagnostics = pageState;
       return result;
     }
 
