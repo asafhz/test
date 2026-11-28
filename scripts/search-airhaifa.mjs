@@ -56,7 +56,9 @@ const BAGGAGE = {
 };
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const SEARCH_DELAY_MS = Math.max(0, Number.parseInt(process.env.SEARCH_DELAY_MS || '20000', 10) || 0);
-const HEADLESS = process.env.HEADLESS !== 'false';
+// Local/private runs default to a visible browser so a human can complete any site check.
+// GitHub Actions explicitly sets HEADLESS=true in the workflow.
+const HEADLESS = process.env.HEADLESS === 'true';
 // When running visibly, allow a human to complete any security check in the browser.
 const ALLOW_MANUAL_SECURITY_CHECK = !HEADLESS;
 const MANUAL_SECURITY_WAIT_MS = Math.max(10000, Number.parseInt(process.env.MANUAL_SECURITY_WAIT_MS || '180000', 10) || 180000);
