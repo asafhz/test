@@ -1,22 +1,74 @@
-# Air Haifa Summer 2027 – Playwright search
+# Air Haifa private fare monitor
 
-GitHub Actions + Playwright checks 16 combinations on Air Haifa's official site:
-- Origin: Haifa (HFA)
-- Destinations: Larnaca (LCA) and Paphos (PFO)
-- Sunday–Thursday and Monday–Friday, 18 July–13 August 2027
+A personal Playwright tool for checking round-trip fares from Haifa (HFA) to Larnaca (LCA), Paphos (PFO) and Athens (ATH).
 
-## Run
-The workflow runs on first installation and can later be started from **Actions → Air Haifa Summer 2027 Fare Search → Run workflow**.
+## Recommended mode: use your own Chrome session
 
-The workflow summary and the `airhaifa-summer-2027-results` artifact contain:
-- `summary.md` – quick comparison
-- `results.csv` – one row per date/destination and visible price candidates
-- `results.json` – statuses, page excerpts and diagnostics
-- screenshots when form interaction or price extraction needs investigation
+Air Haifa has presented an Imperva/Incapsula human security check to fresh automated browser sessions, including GitHub Actions. The most practical private-use experiment is to run the checker on your own Windows PC and attach it to a dedicated, visible Chrome profile. This reuses that profile's cookies and session. It does **not** bypass a CAPTCHA or security check: if one appears, solve it yourself in the visible Chrome window. If the site continues to block the session, stop; do not use proxies, CAPTCHA solvers or browser-fingerprint spoofing.
 
-## Important limitations
-- Current search basis: **1 adult, no children**, and no baggage, seats or coupon discount. It is not a family/group total.
-- The script never books or submits payment.
-- A visible price candidate may be a single-leg or starting fare, not the final round-trip total. Verify both legs, baggage, seats and taxes at Air Haifa checkout.
-- If 2027 dates have not been opened, the site changes its form, or CAPTCHA appears, the run records the status and uploads diagnostics. It does not bypass CAPTCHA.
-- Treat the output as a valid price comparison only when the relevant searches show `price_candidates_found` and the selected dates are visible in the result page.
+### 1. Start a dedicated Chrome profile
+
+Close any existing Chrome window that is using the dedicated profile, then run this in PowerShell:
+
+```powershell
+$chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
+if (!(Test-Path $chrome)) { $chrome = "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe" }
+& $chrome --remote-debugging-port=9222 --user-data-dir="$env:LOCALAPPDATA\AirHaifaMonitorChrome"
+```
+
+In that Chrome window:
+1. Open https://airhaifa.com.
+2. If Air Haifa displays a human security check, complete it yourself.
+3. Leave this Chrome window open.
+
+Use a dedicated profile rather than your everyday Chrome profile. The debugging port grants local software control over that browser; keep it bound to localhost and never expose port 9222 to the internet.
+
+### 2. Run the checker from the repository folder
+
+Install dependencies once:
+
+```powershell
+npm install
+npx playwright install chromium
+```
+
+Run one test search first:
+
+```powershell
+$env:BROWSER_CDP_ENDPOINT = "http://127.0.0.1:9222"
+$env:HEADLESS = "false"
+$env:TEST_MODE = "true"
+$env:TEST_DESTINATION = "ATH"
+$env:ADULTS = "2"
+$env:CHILDREN = "0"
+$env:INFANTS = "0"
+$env:SEARCH_DELAY_MS = "20000"
+npm run search
+```
+
+If the script reports that a human security check is required, complete it in the already-open Chrome window. The script waits up to 3 minutes for the page to show flight results or an explicit no-flights message. It then records the result and stops if the check was not completed.
+
+### 3. Scan the configured summer date matrix
+
+Only after the single-search test works, switch to the configured date matrix:
+
+```powershell
+$env:TEST_MODE = "false"
+npm run search
+```
+
+The current matrix covers LCA, PFO and ATH with the date pairs configured in `scripts/search-airhaifa.mjs`. Review and edit `ALL_DATES` there to match your actual summer flexibility. Set baggage counts with `CHECKED_BAGS_PER_PASSENGER` and `TROLLEYS_PER_PASSENGER`; baggage remains a separate estimate, not a live quote.
+
+### 4. Results
+
+The script writes these files under `results/`:
+- `summary.md` – quick comparison and search statuses
+- `results.csv` – one row per destination/date pair
+- `results.json` – detailed fare data and diagnostics
+- screenshots and HTML snapshots when a search fails
+
+Only treat a row with status `verified_offer` as a captured offer. The script does not book flights, submit passenger details or make payments. Verify the fare and baggage on Air Haifa before booking.
+
+## GitHub Actions
+
+GitHub-hosted runners use fresh browser sessions and have already been challenged on the first search. They are therefore not the recommended way to monitor Air Haifa fares. Use the local Chrome mode above for this private experiment.
