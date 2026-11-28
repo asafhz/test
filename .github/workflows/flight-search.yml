@@ -2,8 +2,11 @@ name: Air Haifa Summer 2027 Fare Search
 # Re-run after fixing the booking date picker automation.
 
 on:
-  # Manual-only. GitHub-hosted fresh browsers are challenged by Air Haifa;
-  # use the local Chrome/CDP workflow documented in README.md instead.
+  # Temporary one-search validation for the canonical Hebrew results URL.
+  push:
+    branches: [master]
+    paths:
+      - 'scripts/search-airhaifa.mjs'
   workflow_dispatch:
 
 permissions:
@@ -18,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      ADULTS: '2'
+      ADULTS: '1'
       CHILDREN: '0'
       INFANTS: '0'
       TEST_MODE: 'true'
