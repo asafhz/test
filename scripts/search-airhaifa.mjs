@@ -84,54 +84,78 @@ async function selectTripDates(page, outbound, returning) {
   const expectedReturn = dmy(returning);
   const inputs = page.locator('input[placeholder="DD/MM/YYYY"]');
 
-  // Current widget exposes two editable date inputs. Use them directly first;
-  // unlike the retired month-YYYY/day-YYYY-MM-DD selectors, these are present
-  // in the current live page DOM.
+  // Try filling the current editable fields first. The widget may ignore fill()
+  // unless its React date-picker state receives actual calendar selections.
   if (await inputs.count() >= 2) {
-    const first = inputs.nth(0);
-    const second = inputs.nth(1);
     try {
-      await first.fill(expectedOutbound, { timeout: 5000 });
-      await first.press('Tab').catch(() => {});
-      await second.fill(expectedReturn, { timeout: 5000 });
-      await second.press('Tab').catch(() => {});
-      await wait(500);
+      await inputs.nth(0).fill(expectedOutbound, { timeout: 3000 });
+      await inputs.nth(0).press('Tab').catch(() => {});
+      await inputs.nth(1).fill(expectedReturn, { timeout: 3000 });
+      await inputs.nth(1).press('Tab').catch(() => {});
+      await wait(350);
       const values = await inputs.evaluateAll(nodes => nodes.map(n => n.value));
       if (values.includes(expectedOutbound) && values.includes(expectedReturn)) {
         return { ok: true, expected: [expectedOutbound, expectedReturn], state: { inputs: values }, method: 'direct-date-inputs' };
       }
-    } catch (error) {
-      // Continue to calendar interaction if inputs are read-only.
-    }
+    } catch {}
   }
 
-  // Calendar fallback: use current input fields to open the range picker, then
-  // inspect actual visible month/day controls instead of relying on old IDs.
-  const trigger = page.getByRole('button', { name: /בחירת תאריך יציאה|Departure date/i }).first();
-  if (await trigger.count()) await trigger.click({ timeout: 7000 });
-  await wait(300);
-
-  const calendarState = await page.evaluate(() => ({
-    headings: [...document.querySelectorAll('h1,h2,h3,[class*="month"],[data-att*="month"]')]
-      .filter(e => e.offsetWidth || e.offsetHeight).map(e => ({
-        tag:e.tagName,id:e.id,text:(e.innerText||'').trim().slice(0,60),att:e.getAttribute('data-att')
-      })).slice(0,30),
-    dayButtons: [...document.querySelectorAll('button')]
-      .filter(e => e.offsetWidth || e.offsetHeight)
-      .map(e => ({text:(e.innerText||'').trim(),att:e.getAttribute('data-att'),aria:e.getAttribute('aria-label'),title:e.title,cls:String(e.className||''),disabled:e.disabled}))
-      .filter(x => /^\\d{1,2}$/.test(x.text) || (x.att||'').toLowerCase().includes('day')).slice(0,140),
-    calendarMarkup: (() => {
-      const node = [...document.querySelectorAll('*')].find(e => e.children.length < 5 && (e.innerText||'').trim() === 'נובמבר 2026');
-      let p = node;
-      for (let i=0; i<5 && p; i++, p=p.parentElement) if (p.querySelectorAll('button').length > 15) return p.outerHTML.slice(0,18000);
-      return node?.parentElement?.parentElement?.outerHTML.slice(0,18000) || null;
-    })(),
-    inputs: [...document.querySelectorAll('input[placeholder="DD/MM/YYYY"]')].map(e=>({value:e.value,readonly:e.readOnly}))
-  }));
-  return {
-    ok: false, reason: 'current_calendar_markup_unrecognized_or_dates_not_committed',
-    expected: [expectedOutbound, expectedReturn], state: calendarState
+  const monthNames = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
+  const monthLabel = iso => {
+    const [year, month] = iso.split('-').map(Number);
+    return monthNames[month - 1] + ' ' + year;
   };
+  const trigger = page.getByRole('button', { name: /בחירת תאריך יציאה|Departure date/i }).first();
+  if (!(await page.locator('[role="grid"]').count())) {
+    await trigger.click({ timeout: 7000 }).catch(() => {});
+    await wait(250);
+  }
+
+  async function visibleMonths() {
+    return page.locator('[role="grid"]').evaluateAll(grids => grids.map(grid => {
+      const caption = document.getElementById(grid.getAttribute('aria-labelledby') || '');
+      return { label: (caption?.innerText || '').trim(), id: grid.getAttribute('aria-labelledby') };
+    }));
+  }
+
+  async function selectCalendarDate(iso, reopen = false) {
+    if (reopen && !(await page.locator('[role="grid"]').count())) {
+      const returnTrigger = page.getByRole('button', { name: /בחירת תאריך חזרה|Return date/i }).first();
+      if (await returnTrigger.count()) await returnTrigger.click({ timeout: 5000 }).catch(() => {});
+      else await trigger.click({ timeout: 5000 }).catch(() => {});
+      await wait(250);
+    }
+    const targetMonth = monthLabel(iso);
+    let months = await visibleMonths();
+    for (let attempt = 0; attempt < 14 && !months.some(m => m.label.includes(targetMonth)); attempt++) {
+      const next = page.locator('button[name="next-month"]:visible').last();
+      if (!(await next.count()) || await next.isDisabled().catch(() => true)) break;
+      await next.click({ timeout: 5000 });
+      await wait(120);
+      months = await visibleMonths();
+    }
+    const month = months.find(m => m.label.includes(targetMonth));
+    if (!month) return { ok: false, reason: 'target_month_not_visible', targetMonth, months };
+    const day = String(Number(iso.slice(8, 10)));
+    const grid = page.locator('[role="grid"][aria-labelledby="' + month.id + '"]');
+    const dayButton = grid.locator('button[name="day"]').filter({ hasText: new RegExp('^' + day + '$') }).first();
+    if (!(await dayButton.count()) || await dayButton.isDisabled().catch(() => true)) {
+      return { ok: false, reason: 'target_day_missing_or_disabled', targetMonth, day, months };
+    }
+    await dayButton.click({ timeout: 5000 });
+    await wait(250);
+    const values = await inputs.evaluateAll(nodes => nodes.map(n => n.value)).catch(() => []);
+    return { ok: true, targetMonth, day, values };
+  }
+
+  const first = await selectCalendarDate(outbound);
+  if (!first.ok) return { ok: false, reason: 'outbound_calendar_selection_failed', expected: [expectedOutbound, expectedReturn], state: { first, months: await visibleMonths() } };
+  const second = await selectCalendarDate(returning, true);
+  if (!second.ok) return { ok: false, reason: 'return_calendar_selection_failed', expected: [expectedOutbound, expectedReturn], state: { first, second, months: await visibleMonths() } };
+
+  const values = await inputs.evaluateAll(nodes => nodes.map(n => n.value)).catch(() => []);
+  const ok = values.includes(expectedOutbound) && values.includes(expectedReturn);
+  return { ok, expected: [expectedOutbound, expectedReturn], state: { inputs: values, first, second, months: await visibleMonths() }, method: 'react-day-picker-buttons' };
 }
 
 async function diagnostics(page) {
