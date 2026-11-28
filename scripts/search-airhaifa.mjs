@@ -421,7 +421,7 @@ async function searchOne(context, destination, outbound, returning) {
     result.outbound_options = await readFlightOptions(page);
     const outboundChoices = result.outbound_options.filter(x => x.price && x.departure_time && x.arrival_time && inTimeWindow(x.departure_time, OUTBOUND_FROM, OUTBOUND_TO));
     if (!outboundChoices.length) {
-      result.status = 'outbound_flights_not_parsed';
+      result.status = result.outbound_options.length ? 'no_outbound_flights_in_time_window' : 'outbound_flights_not_parsed';
       result.diagnostics = await diagnostics(page);
       result.browser_trace = browserTrace;
       result.page_snapshot = await page.evaluate(() => ({
@@ -452,22 +452,26 @@ async function searchOne(context, destination, outbound, returning) {
     result.return_options = await readFlightOptions(page);
     const returnChoices = result.return_options.filter(x => x.price && x.departure_time && x.arrival_time && inTimeWindow(x.departure_time, RETURN_FROM, RETURN_TO));
     if (!returnChoices.length) {
-      result.status = 'return_flights_not_parsed';
+      result.status = result.return_options.length ? 'no_return_flights_in_time_window' : 'return_flights_not_parsed';
       result.diagnostics = await diagnostics(page);
       return result;
     }
     const cheapestReturn = [...returnChoices].sort((a, b) => a.price - b.price)[0];
     result.selected_return = cheapestReturn;
-    result.options = outboundChoices.flatMap(out => returnChoices.map(ret => ({
-      outbound_flight: out.flight_number, outbound_time: out.departure_time,
-      outbound_arrival: out.arrival_time, outbound_price: out.price,
+    result.outbound_time_window_options = outboundChoices;
+    result.return_time_window_options_for_selected_outbound = returnChoices;
+    // Return choices depend on the outbound flight selected above. Do not invent
+    // pairings for other outbound flights without querying their return gallery.
+    result.options = returnChoices.map(ret => ({
+      outbound_flight: cheapestOutbound.flight_number, outbound_time: cheapestOutbound.departure_time,
+      outbound_arrival: cheapestOutbound.arrival_time, outbound_price: cheapestOutbound.price,
       return_flight: ret.flight_number, return_time: ret.departure_time,
       return_arrival: ret.arrival_time, return_price: ret.price,
-      displayed_legs_sum: Math.round((out.price + ret.price) * 100) / 100,
+      displayed_legs_sum: Math.round((cheapestOutbound.price + ret.price) * 100) / 100,
       currency: 'EUR',
       booking_url: searchUrl,
-      booking_link_note: 'Opens the exact Air Haifa flight-results search. Select this outbound/return pair on the airline site to continue; flight selections are not encoded in the URL.'
-    })).sort((a,b) => a.displayed_legs_sum - b.displayed_legs_sum));
+      booking_link_note: 'Opens the exact Air Haifa results page. Re-select this outbound/return pair to continue; Air Haifa does not encode selected flights in this URL.'
+    })).sort((a,b) => a.displayed_legs_sum - b.displayed_legs_sum);
     await page.locator('.flightChoice_select').nth(cheapestReturn.index).click({ timeout: 7000 });
     await wait(2500);
 
