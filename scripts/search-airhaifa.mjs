@@ -4,9 +4,16 @@ import { chromium } from 'playwright';
 
 const BASE = 'https://flights.airhaifa.com/he';
 const DESTINATIONS = [
-  { code: 'LCA', url: BASE + '/flights-to-larnaca' },
-  { code: 'PFO', url: BASE + '/flights-to-paphos' }
+  { code: 'LCA', url: BASE + '/flights-to-larnaca', baggageRegion: 'CYPRUS' },
+  { code: 'PFO', url: BASE + '/flights-to-paphos', baggageRegion: 'CYPRUS' }
 ];
+// Published Air Haifa baggage rates (USD, per passenger, per flight).
+// Keep rates grouped by destination region so adding a route only requires
+// assigning its baggageRegion above. Live prices can differ by flight/date.
+const BAGGAGE_RATES = {
+  CYPRUS: { checkedUsdPerFlight: 55, trolleyUsdPerFlight: 32 },
+  GREECE_BULGARIA: { checkedUsdPerFlight: 75, trolleyUsdPerFlight: 43 }
+};
 const DATES = [
   ['2027-07-18', '2027-07-22'], ['2027-07-19', '2027-07-23'],
   ['2027-07-25', '2027-07-29'], ['2027-07-26', '2027-07-30'],
@@ -26,8 +33,6 @@ const BAGGAGE = {
   // both flight legs. Set CHECKED_BAGS_PER_PASSENGER=0 to omit checked baggage.
   checkedBagsPerPassenger: Math.max(0, Number.parseInt(process.env.CHECKED_BAGS_PER_PASSENGER ?? process.env.CHECKED_BAGS ?? '0', 10) || 0),
   trolleysPerPassenger: Math.max(0, Number.parseInt(process.env.TROLLEYS_PER_PASSENGER ?? process.env.TROLLEYS ?? '0', 10) || 0),
-  checkedUsdPerFlight: 55,
-  trolleyUsdPerFlight: 32,
   passengers: PASSENGERS,
   currency: 'USD',
   source: 'https://airhaifa.com/travelinfo-he/baggage-information'
@@ -303,22 +308,29 @@ async function searchOne(browser, destination, outbound, returning) {
     result.return_price = cheapestReturn.price;
     result.currency = 'EUR';
     result.legs_sum = Math.round((cheapestOutbound.price + cheapestReturn.price) * 100) / 100;
+    const baggageRates = BAGGAGE_RATES[destination.baggageRegion] || null;
     const checkedBagsTotal = BAGGAGE.checkedBagsPerPassenger * PASSENGERS;
     const trolleysTotal = BAGGAGE.trolleysPerPassenger * PASSENGERS;
+    const baggageEstimate = baggageRates
+      ? Math.round((checkedBagsTotal * baggageRates.checkedUsdPerFlight +
+          trolleysTotal * baggageRates.trolleyUsdPerFlight) * 2 * 100) / 100
+      : null;
     result.baggage = {
       passengers: PASSENGERS,
       checked_bags_per_passenger: BAGGAGE.checkedBagsPerPassenger,
       checked_bags_total: checkedBagsTotal,
       trolleys_per_passenger: BAGGAGE.trolleysPerPassenger,
       trolleys_total: trolleysTotal,
-      checked_usd_per_flight_per_bag: BAGGAGE.checkedUsdPerFlight,
-      trolley_usd_per_flight_per_bag: BAGGAGE.trolleyUsdPerFlight,
+      destination_region: destination.baggageRegion || null,
+      checked_usd_per_flight_per_bag: baggageRates?.checkedUsdPerFlight ?? null,
+      trolley_usd_per_flight_per_bag: baggageRates?.trolleyUsdPerFlight ?? null,
       flights: 2,
-      estimated_cost: Math.round((checkedBagsTotal * BAGGAGE.checkedUsdPerFlight +
-        trolleysTotal * BAGGAGE.trolleyUsdPerFlight) * 2 * 100) / 100,
+      estimated_cost: baggageEstimate,
       currency: BAGGAGE.currency,
       is_estimate: true,
-      pricing_note: 'Official published Cyprus rates; actual price varies by flight and is shown live during booking.',
+      pricing_note: baggageRates
+        ? 'Published Air Haifa rate for ' + destination.baggageRegion + '; estimate only because the airline reprices baggage by flight/date.'
+        : 'No published rate mapping for this destination; baggage estimate omitted rather than guessed.',
       source: BAGGAGE.source
     };
     result.estimated_total_with_baggage = null; // Fare is EUR and baggage estimate is USD; never add unlike currencies.
@@ -379,7 +391,7 @@ async function main() {
     destinations: ['LCA', 'PFO'], passengers: { adults: ADULTS, children: CHILDREN, total: PASSENGERS },
     baggage_included: false, baggage: BAGGAGE, coupon_applied: false, date_pairs: DATES,
     cheapest_verified_offer: candidates[0] || null,
-    warning: 'Base fare is captured from the flight-selection summary before passenger details. Baggage is calculated separately as an estimate using published Cyprus rates; live booking prices vary by flight. No booking or payment is performed.',
+    warning: 'Base fare is captured from the flight-selection summary before passenger details. Baggage is calculated separately using the rate table for each destination region; estimates are not live quotes and actual prices vary by flight/date. No booking or payment is performed.',
     results
   };
   await fs.writeFile(OUT + '/results.json', JSON.stringify(report, null, 2));
