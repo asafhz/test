@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { chromium } from 'playwright';
+import { firefox } from 'playwright';
 
 const BASE = 'https://airhaifa.com';
 // Canonical Air Haifa booking-results URL supplied by the user.
@@ -497,7 +497,7 @@ async function main() {
   await fs.mkdir(OUT, { recursive: true });
   // A persistent Playwright-owned profile keeps cookies/session between local runs.
   // This is normal browser automation; any human security check must be completed by the user.
-  const context = await chromium.launchPersistentContext(PROFILE_DIR, {
+  const context = await firefox.launchPersistentContext(PROFILE_DIR, {
     headless: HEADLESS,
     locale: 'he-IL',
     timezoneId: 'Asia/Jerusalem',
