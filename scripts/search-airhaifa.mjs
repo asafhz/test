@@ -236,6 +236,9 @@ async function searchOne(browser, destination, outbound, returning) {
     result.search_url = searchUrl;
     await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await page.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
+    for (const consent of [/מקובל עליי/, /אישור/, /קבל הכל/, /Accept all/i]) {
+      await clickFirst(page.getByRole('button', { name: consent }));
+    }
     await wait(4500);
     result.page = page.url();
     const expectedPath = '/flight-results/HFA-' + destination.code + '/' +
