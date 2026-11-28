@@ -2,3 +2,5 @@ node_modules/
 playwright-report/
 results/
 .env
+
+.airhaifa-playwright-profile/
