@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: airhaifa-summer-2027-search
+  group: airhaifa-direct-results-search
   cancel-in-progress: false
 
 jobs:
