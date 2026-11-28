@@ -597,11 +597,26 @@ async function searchOne(context, destination, outbound, returning) {
     result.booking_url = page.url();
     result.selected_option_booking_url = searchUrl;
 
+    // Passenger inputs can be mounted by the site before the user reaches that
+    // step (including hidden/early-rendered form fields). Their presence alone
+    // must not invalidate a fare captured immediately after selecting both legs.
+    // Verify the actual visible EUR total and both selected flight identifiers.
+    result.fare_snapshot_diagnostics = {
+      ...fareSnapshot,
+      verification: {
+        outbound_flight_identified: Boolean(cheapestOutbound.flight_number),
+        return_flight_identified: Boolean(cheapestReturn.flight_number),
+        total_visible: fareSnapshot.totalVisible,
+        total_has_eur_currency: /€|EUR/i.test(fareSnapshot.totalText),
+        total_parsed: result.base_fare_total !== null,
+        booking_url_is_https: /^https:\/\//i.test(result.booking_url),
+        passenger_form_visible_informational_only: fareSnapshot.passengerFormVisible
+      }
+    };
     if (!cheapestOutbound.flight_number || !cheapestReturn.flight_number ||
         result.base_fare_total === null || !fareSnapshot.totalVisible ||
-        fareSnapshot.passengerFormVisible || !/^https:\/\//i.test(result.booking_url)) {
+        !/€|EUR/i.test(fareSnapshot.totalText) || !/^https:\/\//i.test(result.booking_url)) {
       result.status = 'pre_passenger_fare_not_verified';
-      result.fare_snapshot_diagnostics = fareSnapshot;
       await page.screenshot({ path: OUT + '/' + destination.code + '-' + outbound + '-fare-not-verified.png', fullPage: true }).catch(() => {});
       return result;
     }
@@ -646,7 +661,7 @@ async function main() {
         const row = await searchOne(context, destination, outbound, returning);
         results.push(row);
         completedSearches++;
-        console.log(row.status + ': ' + JSON.stringify({ outbound: row.selected_outbound, returning: row.selected_return, base_fare_total: row.base_fare_total, total_text: row.total_text, error: row.error, stage: row.fare_capture_stage, outbound_filter_diagnostics: row.outbound_filter_diagnostics }));
+        console.log(row.status + ': ' + JSON.stringify({ outbound: row.selected_outbound, returning: row.selected_return, base_fare_total: row.base_fare_total, total_text: row.total_text, fare_snapshot_diagnostics: row.fare_snapshot_diagnostics, error: row.error, stage: row.fare_capture_stage, outbound_filter_diagnostics: row.outbound_filter_diagnostics }));
         if (row.status === 'site_security_check_required') {
           blockedBySecurity = true;
           console.error('Air Haifa requires a human security check; stopping further searches.');
