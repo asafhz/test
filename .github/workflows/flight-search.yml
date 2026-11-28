@@ -26,6 +26,8 @@ jobs:
       ADULTS: '2'
       CHILDREN: '0'
       INFANTS: '0'
+      TEST_MODE: 'true'
+      TEST_DESTINATION: 'ATH'
       SEARCH_DELAY_MS: '20000'
       HEADLESS: 'true'
     steps:
