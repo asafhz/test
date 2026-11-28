@@ -360,7 +360,7 @@ async function searchOne(context, destination, outbound, returning) {
     // marker is present in the rendered document.
     const securityEvidence = pageState.title + '\\n' + pageState.body + '\\n' + html;
     const hasSecurityChallenge =
-      /Additional security check is required|Request unsuccessful|incident_id=|Incapsula_Resource\\/|This process is automatic|verify you are human|checking your browser/i.test(securityEvidence);
+      /Additional security check is required|Request unsuccessful|incident_id=|This process is automatic|verify you are human|checking your browser/i.test(securityEvidence);
     if (hasSecurityChallenge) {
       result.status = 'site_security_check_required';
       result.security_provider = 'Imperva Incapsula';
