@@ -57,10 +57,8 @@ const BAGGAGE = {
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const SEARCH_DELAY_MS = Math.max(0, Number.parseInt(process.env.SEARCH_DELAY_MS || '20000', 10) || 0);
 const HEADLESS = process.env.HEADLESS !== 'false';
-// When set, attach to a user-started Chrome instance and reuse its existing
-// profile, cookies and browser context. Keep this endpoint on localhost only.
-const BROWSER_CDP_ENDPOINT = (process.env.BROWSER_CDP_ENDPOINT || '').trim();
-const ALLOW_MANUAL_SECURITY_CHECK = !HEADLESS || Boolean(BROWSER_CDP_ENDPOINT);
+// When running visibly, allow a human to complete any security check in the browser.
+const ALLOW_MANUAL_SECURITY_CHECK = !HEADLESS;
 const MANUAL_SECURITY_WAIT_MS = Math.max(10000, Number.parseInt(process.env.MANUAL_SECURITY_WAIT_MS || '180000', 10) || 180000);
 const dmy = iso => { const [y, m, d] = iso.split('-'); return d + '/' + m + '/' + y; };
 
@@ -255,7 +253,7 @@ async function readFlightOptions(page) {
 
 async function searchOne(context, destination, outbound, returning) {
   const page = await context.newPage();
-  const searchUrl = `${BASE}/flight-results/HFA-${destination.code}/${outbound}/${returning}/${ADULTS}/${CHILDREN}/${INFANTS}?breakdown=%7B%7D`;
+  const searchUrl = buildSearchUrl(destination, outbound, returning);
   const browserTrace = { console: [], pageErrors: [], requestFailed: [], responses: [] };
   page.on('console', msg => {
     if (browserTrace.console.length < 30) browserTrace.console.push({ type: msg.type(), text: msg.text().slice(0, 500) });
@@ -494,22 +492,10 @@ async function searchOne(context, destination, outbound, returning) {
 }
 async function main() {
   await fs.mkdir(OUT, { recursive: true });
-  let browser;
-  let context;
-  const ownsBrowser = !BROWSER_CDP_ENDPOINT;
-  if (BROWSER_CDP_ENDPOINT) {
-    console.log('Attaching to the existing Chrome session at ' + BROWSER_CDP_ENDPOINT);
-    browser = await chromium.connectOverCDP(BROWSER_CDP_ENDPOINT);
-    context = browser.contexts()[0];
-    if (!context) {
-      await browser.close().catch(() => {});
-      throw new Error('No Chrome browser context found. Start Chrome with a dedicated --user-data-dir and remote debugging port.');
-    }
-    console.log('Reusing the existing Chrome profile and cookies. Any security check must be completed manually in that Chrome window.');
-  } else {
-    browser = await chromium.launch({ headless: HEADLESS, args: ['--no-sandbox'] });
-    context = await browser.newContext({ locale: 'he-IL', timezoneId: 'Asia/Jerusalem' });
-  }
+  // Run a regular, full Playwright-controlled browser. Set HEADLESS=false for
+  // a visible window and optional manual completion of a human security check.
+  const browser = await chromium.launch({ headless: HEADLESS, args: ['--no-sandbox'] });
+  const context = await browser.newContext({ locale: 'he-IL', timezoneId: 'Asia/Jerusalem' });
   const results = [];
   let blockedBySecurity = false;
   let completedSearches = 0;
@@ -535,9 +521,7 @@ async function main() {
       if (blockedBySecurity) break;
     }
   } finally {
-    // In CDP mode, do not close the user's Chrome; disconnect only.
-    if (ownsBrowser) await browser.close();
-    else await browser.close().catch(() => {});
+    await browser.close();
   }
   const candidates = results.filter(row => row.status === 'verified_offer').map(row => ({
     destination: row.destination, outbound: row.outbound, return: row.return,
