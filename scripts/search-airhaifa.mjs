@@ -268,6 +268,28 @@ function parsePrice(value) {
 async function readFlightOptions(page) {
   return page.evaluate(() => {
     const buttons = [...document.querySelectorAll('.flightChoice_select')];
+    function numericPrice(value) {
+      if (value == null) return null;
+      let raw = String(value).trim().replace(/[^\d,.-]/g, '');
+      if (!raw || !/\d/.test(raw)) return null;
+      const comma = raw.lastIndexOf(',');
+      const dot = raw.lastIndexOf('.');
+      if (comma >= 0 && dot >= 0) {
+        raw = comma > dot
+          ? raw.replace(/\./g, '').replace(',', '.')
+          : raw.replace(/,/g, '');
+      } else if (comma >= 0) {
+        const decimals = raw.length - comma - 1;
+        raw = decimals > 0 && decimals <= 2
+          ? raw.replace(',', '.')
+          : raw.replace(/,/g, '');
+      } else if ((raw.match(/\./g) || []).length > 1) {
+        const last = raw.lastIndexOf('.');
+        raw = raw.slice(0, last).replace(/\./g, '') + raw.slice(last);
+      }
+      const amount = Number(raw);
+      return Number.isFinite(amount) && amount > 0 && amount < 10000 ? amount : null;
+    }
     return buttons.map((button, index) => {
       let card = button;
       for (let depth = 0; depth < 10 && card; depth++, card = card.parentElement) {
@@ -283,19 +305,22 @@ async function readFlightOptions(page) {
       const priceNode = card.querySelector('[data-flightsprice]') ||
         (card.hasAttribute('data-flightsprice') ? card : null);
       const rawPrice = priceNode?.getAttribute('data-flightsprice') || priceNode?.innerText || '';
-      const numericPrice = Number(String(rawPrice).replace(/[^\d.,]/g, '').replace(',', '.'));
-      const times = titleText.match(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g) || [];
-      const flightNumber = titleText.match(/\b[A-Z]\d{3,5}\b/)?.[0] || null;
+      const titleTimes = titleText.match(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g) || [];
+      const cardTimes = cardText.match(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g) || [];
+      // Some site layouts show the times outside .flightItem_title.
+      // Prefer the title's order, then add any additional times from the full card.
+      const times = [...new Set([...titleTimes, ...cardTimes])];
+      const flightNumber = (titleText + ' ' + cardText).match(/\b[A-Z]\d{3,5}\b/)?.[0] || null;
       return {
         index, flight_number: flightNumber,
         departure_time: times[0] || null, arrival_time: times[1] || null,
-        price: Number.isFinite(numericPrice) && numericPrice > 0 ? numericPrice : null,
-        title: titleText, text: cardText.slice(0, 1000)
+        time_matches: times,
+        price: numericPrice(rawPrice), raw_price: String(rawPrice).trim().slice(0, 100),
+        title: titleText, text: cardText.slice(0, 1200)
       };
     }).filter(Boolean);
   });
 }
-
 async function searchOne(context, destination, outbound, returning) {
   const page = await context.newPage();
   const searchUrl = buildSearchUrl(destination, outbound, returning);
@@ -385,9 +410,27 @@ async function searchOne(context, destination, outbound, returning) {
     await wait(1200);
     result.page = page.url();
     result.outbound_options = await readFlightOptions(page);
-    const outboundChoices = result.outbound_options.filter(x => x.price && x.departure_time && x.arrival_time && inTimeWindow(x.departure_time, OUTBOUND_FROM, OUTBOUND_TO));
+    const outboundChoices = result.outbound_options.filter(x => x.price && x.departure_time && inTimeWindow(x.departure_time, OUTBOUND_FROM, OUTBOUND_TO));
+    result.outbound_filter_diagnostics = {
+      window: { from: OUTBOUND_FROM, to: OUTBOUND_TO },
+      cards_found: result.outbound_options.length,
+      cards_with_price: result.outbound_options.filter(x => x.price != null).length,
+      cards_with_departure_time: result.outbound_options.filter(x => x.departure_time).length,
+      cards_with_price_and_departure_time: result.outbound_options.filter(x => x.price != null && x.departure_time).length,
+      cards_in_window: outboundChoices.length,
+      observed: result.outbound_options.map(x => ({
+        flight_number: x.flight_number, departure_time: x.departure_time,
+        arrival_time: x.arrival_time, time_matches: x.time_matches,
+        price: x.price, raw_price: x.raw_price
+      }))
+    };
     if (!outboundChoices.length) {
-      result.status = result.outbound_options.length ? 'no_outbound_flights_in_time_window' : 'outbound_flights_not_parsed';
+      const hasDepartureTimes = result.outbound_options.some(x => x.departure_time);
+      const hasPrices = result.outbound_options.some(x => x.price != null);
+      result.status = !result.outbound_options.length ? 'outbound_flights_not_parsed' :
+        !hasDepartureTimes ? 'outbound_flight_times_not_parsed' :
+        !hasPrices ? 'outbound_flight_prices_not_parsed' :
+        'no_outbound_flights_in_time_window';
       result.diagnostics = await diagnostics(page);
       result.browser_trace = browserTrace;
       result.page_snapshot = await page.evaluate(() => ({
@@ -416,7 +459,13 @@ async function searchOne(context, destination, outbound, returning) {
     await wait(1500);
 
     result.return_options = await readFlightOptions(page);
-    const returnChoices = result.return_options.filter(x => x.price && x.departure_time && x.arrival_time && inTimeWindow(x.departure_time, RETURN_FROM, RETURN_TO));
+    const returnChoices = result.return_options.filter(x => x.price && x.departure_time && inTimeWindow(x.departure_time, RETURN_FROM, RETURN_TO));
+    result.return_filter_diagnostics = {
+      window: { from: RETURN_FROM, to: RETURN_TO },
+      cards_found: result.return_options.length,
+      cards_in_window: returnChoices.length,
+      observed: result.return_options.map(x => ({ flight_number: x.flight_number, departure_time: x.departure_time, arrival_time: x.arrival_time, time_matches: x.time_matches, price: x.price, raw_price: x.raw_price }))
+    };
     if (!returnChoices.length) {
       result.status = result.return_options.length ? 'no_return_flights_in_time_window' : 'return_flights_not_parsed';
       result.diagnostics = await diagnostics(page);
@@ -545,7 +594,7 @@ async function main() {
         const row = await searchOne(context, destination, outbound, returning);
         results.push(row);
         completedSearches++;
-        console.log(row.status + ': ' + JSON.stringify({ outbound: row.selected_outbound, returning: row.selected_return, base_fare_total: row.base_fare_total, total_text: row.total_text, error: row.error, stage: row.fare_capture_stage }));
+        console.log(row.status + ': ' + JSON.stringify({ outbound: row.selected_outbound, returning: row.selected_return, base_fare_total: row.base_fare_total, total_text: row.total_text, error: row.error, stage: row.fare_capture_stage, outbound_filter_diagnostics: row.outbound_filter_diagnostics }));
         if (row.status === 'site_security_check_required') {
           blockedBySecurity = true;
           console.error('Air Haifa requires a human security check; stopping further searches.');
