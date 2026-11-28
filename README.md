@@ -18,7 +18,7 @@ Install dependencies once from the repository folder:
 
 ```powershell
 npm install
-npx playwright install chromium
+npx playwright install firefox
 ```
 
 Run the one-search test using the exact Athens sample URL:
@@ -33,7 +33,7 @@ $env:SEARCH_DELAY_MS = "20000"
 npm run search
 ```
 
-Local Playwright runs launch a **visible browser** by default and keep cookies/session data in `.airhaifa-playwright-profile` between runs. On the first run, open the Air Haifa page in that browser and complete any human security check yourself. The script waits up to 3 minutes for flight results or an explicit no-flights message. It does not solve or bypass the check. Subsequent runs reuse the same Playwright-owned profile.
+Local Playwright runs launch a **visible Firefox browser** by default and keep cookies/session data in `.airhaifa-playwright-profile` between runs. On the first run, open the Air Haifa page in that browser and complete any human security check yourself. The script waits up to 3 minutes for flight results or an explicit no-flights message. It does not solve or bypass the check. Subsequent runs reuse the same Firefox profile.
 
 The canonical test URL is:
 
@@ -69,4 +69,4 @@ Only treat a row with status `verified_offer` as a captured offer. The script do
 
 ## GitHub Actions
 
-The cloud workflow is manual-only by default. Use the local persistent Playwright profile for private monitoring. GitHub-hosted runners use fresh profiles and are not suitable for completing a human security challenge.
+The cloud workflow is manual-only by default. Use the local persistent Firefox profile for private monitoring. GitHub-hosted runners use fresh profiles and are not suitable for completing a human security challenge.
