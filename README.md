@@ -21,7 +21,7 @@ npm install
 npx playwright install chromium
 ```
 
-Run the exact one-adult Athens sample URL as a visible full Playwright browser:
+Run the one-search test using the exact Athens sample URL:
 
 ```powershell
 $env:TEST_MODE = "true"
@@ -33,7 +33,15 @@ $env:SEARCH_DELAY_MS = "20000"
 npm run search
 ```
 
-The script now defaults to a visible Playwright browser for local runs. The test dates are set to 30 November 2026 outbound and return, matching the supplied sample URL. If a human security check appears, complete it manually in the visible browser; the script waits up to 3 minutes for flight results or an explicit no-flights message. It will not solve or bypass the check and will stop if it is not cleared.
+Local Playwright runs launch a **visible browser** by default and keep cookies/session data in `.airhaifa-playwright-profile` between runs. On the first run, open the Air Haifa page in that browser and complete any human security check yourself. The script waits up to 3 minutes for flight results or an explicit no-flights message. It does not solve or bypass the check. Subsequent runs reuse the same Playwright-owned profile.
+
+The canonical test URL is:
+
+```
+https://airhaifa.com/he/flight-results/HFA-ATH/2026-11-30/2026-11-30/1/0/0/EUR
+```
+
+Do not run multiple copies of the checker at the same time while the profile is in use. If you need to reset the saved session, close the browser first and rename or remove `.airhaifa-playwright-profile`.
 
 ## Scan the summer date matrix
 
@@ -61,4 +69,4 @@ Only treat a row with status `verified_offer` as a captured offer. The script do
 
 ## GitHub Actions
 
-The cloud workflow is manual-only by default. Local full Playwright runs are preferred for private monitoring because the GitHub-hosted environment previously received a security challenge.
+The cloud workflow is manual-only by default. Use the local persistent Playwright profile for private monitoring. GitHub-hosted runners use fresh profiles and are not suitable for completing a human security challenge.
