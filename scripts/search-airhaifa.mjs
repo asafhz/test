@@ -3,11 +3,17 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 
 const BASE = 'https://airhaifa.com';
-const DESTINATIONS = [
+const ALL_DESTINATIONS = [
   { code: 'LCA', baggageRegion: 'CYPRUS' },
   { code: 'PFO', baggageRegion: 'CYPRUS' },
   { code: 'ATH', baggageRegion: 'GREECE_BULGARIA' }
 ];
+const TEST_MODE = process.env.TEST_MODE !== 'false';
+const TEST_DESTINATION_CODE = process.env.TEST_DESTINATION || 'ATH';
+const DESTINATIONS = TEST_MODE
+  ? ALL_DESTINATIONS.filter(destination => destination.code === TEST_DESTINATION_CODE)
+  : ALL_DESTINATIONS;
+if (DESTINATIONS.length === 0) throw new Error('TEST_DESTINATION is not a configured Air Haifa destination');
 // Published Air Haifa baggage rates (USD, per passenger, per flight).
 // Keep rates grouped by destination region so adding a route only requires
 // assigning its baggageRegion above. Live prices can differ by flight/date.
@@ -15,12 +21,14 @@ const BAGGAGE_RATES = {
   CYPRUS: { checkedUsdPerFlight: 55, trolleyUsdPerFlight: 32 },
   GREECE_BULGARIA: { checkedUsdPerFlight: 75, trolleyUsdPerFlight: 43 }
 };
-const DATES = [
+const ALL_DATES = [
   ['2027-07-18', '2027-07-22'], ['2027-07-19', '2027-07-23'],
   ['2027-07-25', '2027-07-29'], ['2027-07-26', '2027-07-30'],
   ['2027-08-01', '2027-08-05'], ['2027-08-02', '2027-08-06'],
   ['2027-08-08', '2027-08-12'], ['2027-08-09', '2027-08-13']
 ];
+const TEST_DATE_PAIRS = [['2026-11-29', '2026-11-30']];
+const DATES = TEST_MODE ? TEST_DATE_PAIRS : ALL_DATES;
 const OUT = 'results';
 const ADULTS = Math.max(0, Number.parseInt(process.env.ADULTS || '2', 10) || 0);
 const CHILDREN = Math.max(0, Number.parseInt(process.env.CHILDREN || '0', 10) || 0);
@@ -441,19 +449,22 @@ async function main() {
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
   const results = [];
   let blockedBySecurity = false;
+  let completedSearches = 0;
+  const totalSearches = DESTINATIONS.length * DATES.length;
   try {
     for (const destination of DESTINATIONS) {
       for (const [outbound, returning] of DATES) {
         console.log(destination.code + ': ' + outbound + ' -> ' + returning);
         const row = await searchOne(browser, destination, outbound, returning);
         results.push(row);
+        completedSearches++;
         console.log(row.status + ': ' + JSON.stringify({ outbound: row.selected_outbound, returning: row.selected_return, base_fare_total: row.base_fare_total, total_text: row.total_text, error: row.error, stage: row.fare_capture_stage }));
         if (row.status === 'site_security_check_required') {
           blockedBySecurity = true;
           console.error('Air Haifa requires a human security check; stopping automated requests.');
           break;
         }
-        if (SEARCH_DELAY_MS > 0) {
+        if (SEARCH_DELAY_MS > 0 && completedSearches < totalSearches) {
           console.log('Waiting ' + SEARCH_DELAY_MS + ' ms before the next Air Haifa search.');
           await wait(SEARCH_DELAY_MS);
         }
@@ -472,7 +483,8 @@ async function main() {
   })).sort((a, b) => a.amount - b.amount);
   const report = {
     generated_at: new Date().toISOString(), origin: 'HFA',
-    destinations: DESTINATIONS.map(x => x.code), passengers: { adults: ADULTS, children: CHILDREN, infants: INFANTS, total: PASSENGERS },
+    destinations: DESTINATIONS.map(x => x.code), test_mode: TEST_MODE,
+    passengers: { adults: ADULTS, children: CHILDREN, infants: INFANTS, total: PASSENGERS },
     baggage_included: false, baggage: BAGGAGE, coupon_applied: false, date_pairs: DATES,
     security_blocked: blockedBySecurity,
     cheapest_verified_offer: candidates[0] || null,
@@ -495,10 +507,11 @@ async function main() {
   const counts = Object.fromEntries([...new Set(results.map(row => row.status))]
     .map(status => [status, results.filter(row => row.status === status).length]));
   const lines = [
-    '# Air Haifa – Summer 2027', '',
+    TEST_MODE ? '# Air Haifa – Single Search Test' : '# Air Haifa – Summer 2027', '',
     'Generated: ' + report.generated_at,
     'Passengers: ' + ADULTS + ' adult(s), ' + CHILDREN + ' child(ren), ' + INFANTS + ' infant(s). Base fare before passenger details; baggage estimate shown separately.', '',
-    'Searches attempted: ' + results.length,
+    'Test mode: ' + TEST_MODE,
+    'Searches attempted: ' + results.length + ' / ' + totalSearches,
     'Verified round-trip offers: ' + candidates.length,
     'Statuses: ' + JSON.stringify(counts),
     blockedBySecurity ? 'Blocked: Air Haifa requires human security verification; no fare data was captured.' :
