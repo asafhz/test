@@ -14,14 +14,21 @@ const DATES = [
   ['2027-08-08', '2027-08-12'], ['2027-08-09', '2027-08-13']
 ];
 const OUT = 'results';
+const ADULTS = Math.max(0, Number.parseInt(process.env.ADULTS || '1', 10) || 0);
+const CHILDREN = Math.max(0, Number.parseInt(process.env.CHILDREN || '0', 10) || 0);
+const PASSENGERS = ADULTS + CHILDREN;
+if (PASSENGERS < 1) throw new Error('At least one passenger is required');
 // Air Haifa publishes indicative Cyprus baggage prices per passenger, per flight.
 // Prices vary by flight and are re-priced live during booking; keep them separate
 // from the pre-passenger fare total and label the calculation as an estimate.
 const BAGGAGE = {
-  checkedBags: Math.max(0, Number.parseInt(process.env.CHECKED_BAGS || '1', 10) || 0),
-  trolleys: Math.max(0, Number.parseInt(process.env.TROLLEYS || '0', 10) || 0),
+  // Counts are per passenger. Multiply by the actual passenger count and by
+  // both flight legs. Set CHECKED_BAGS_PER_PASSENGER=0 to omit checked baggage.
+  checkedBagsPerPassenger: Math.max(0, Number.parseInt(process.env.CHECKED_BAGS_PER_PASSENGER ?? process.env.CHECKED_BAGS ?? '0', 10) || 0),
+  trolleysPerPassenger: Math.max(0, Number.parseInt(process.env.TROLLEYS_PER_PASSENGER ?? process.env.TROLLEYS ?? '0', 10) || 0),
   checkedUsdPerFlight: 55,
   trolleyUsdPerFlight: 32,
+  passengers: PASSENGERS,
   currency: 'USD',
   source: 'https://airhaifa.com/travelinfo-he/baggage-information'
 };
@@ -216,49 +223,25 @@ async function searchOne(browser, destination, outbound, returning) {
   const page = await browser.newPage({ locale: 'he-IL', timezoneId: 'Asia/Jerusalem' });
   const result = {
     destination: destination.code, origin: 'HFA', outbound, return: returning,
-    passengers: '1 adult', status: 'started', outbound_options: [], return_options: [],
+    passengers: { adults: ADULTS, children: CHILDREN, total: PASSENGERS },
+    status: 'started', outbound_options: [], return_options: [],
     page: destination.url
   };
   try {
-    await page.goto(destination.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    // Air Haifa's results route encodes origin, destination, dates and passenger
+    // count in the URL. Use it directly instead of manipulating the React
+    // calendar: the old date-picker logic wrote both clicks into the first field.
+    const searchUrl = BASE + '/flight-results/HFA-' + destination.code + '/' +
+      outbound + '/' + returning + '/' + PASSENGERS + '/';
+    result.search_url = searchUrl;
+    await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await page.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
-    for (const consent of [/אישור/, /קבל הכל/, /מסכים/, /Accept all/i]) {
-      await clickFirst(page.getByRole('button', { name: consent }));
-    }
-    result.origin_selected = await chooseRoute(page, /מאיפה|מוצא|from/i, 'HFA');
-    result.destination_selected = await chooseRoute(page, /לאן|יעד|to/i, destination.code);
-    if (!result.origin_selected || !result.destination_selected) {
-      result.status = 'route_selection_not_verified';
-      result.diagnostics = await diagnostics(page);
-      await page.screenshot({ path: OUT + '/' + destination.code + '-' + outbound + '-route-not-verified.png', fullPage: true }).catch(() => {});
-      return result;
-    }
-    result.date_selection = await selectTripDates(page, outbound, returning);
-    result.selected_date_values = result.date_selection.state;
-    if (!result.date_selection.ok) {
-      result.status = 'date_selection_not_verified';
-      result.diagnostics = await diagnostics(page);
-      console.log('DATE_SELECTION_DIAGNOSTICS ' + JSON.stringify({
-        destination: destination.code, outbound, returning,
-        selection: result.date_selection, diagnostics: result.diagnostics
-      }));
-      return result;
-    }
-
-    const searchButton = page.getByRole('button', { name: /חיפוש טיסה|Search flights|Search/i });
-    if (!(await clickFirst(searchButton, 7000))) {
-      result.status = 'search_button_missing';
-      result.diagnostics = await diagnostics(page);
-      return result;
-    }
-    await page.waitForURL(/\/flight-results\/HFA-(LCA|PFO)\//, { timeout: 30000 }).catch(() => {});
-    await page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
-    await wait(5000);
+    await wait(4500);
     result.page = page.url();
-
-    const expectedPath = '/flight-results/HFA-' + destination.code + '/' + outbound + '/' + returning + '/1/';
-    if (!result.page.includes(expectedPath)) {
-      result.status = 'search_url_date_mismatch';
+    const expectedPath = '/flight-results/HFA-' + destination.code + '/' +
+      outbound + '/' + returning + '/' + PASSENGERS + '/';
+    if (!new URL(result.page).pathname.endsWith(expectedPath)) {
+      result.status = 'search_url_date_or_passenger_mismatch';
       result.diagnostics = await diagnostics(page);
       return result;
     }
@@ -317,14 +300,19 @@ async function searchOne(browser, destination, outbound, returning) {
     result.return_price = cheapestReturn.price;
     result.currency = 'EUR';
     result.legs_sum = Math.round((cheapestOutbound.price + cheapestReturn.price) * 100) / 100;
+    const checkedBagsTotal = BAGGAGE.checkedBagsPerPassenger * PASSENGERS;
+    const trolleysTotal = BAGGAGE.trolleysPerPassenger * PASSENGERS;
     result.baggage = {
-      checked_bags: BAGGAGE.checkedBags,
-      trolleys: BAGGAGE.trolleys,
+      passengers: PASSENGERS,
+      checked_bags_per_passenger: BAGGAGE.checkedBagsPerPassenger,
+      checked_bags_total: checkedBagsTotal,
+      trolleys_per_passenger: BAGGAGE.trolleysPerPassenger,
+      trolleys_total: trolleysTotal,
       checked_usd_per_flight_per_bag: BAGGAGE.checkedUsdPerFlight,
       trolley_usd_per_flight_per_bag: BAGGAGE.trolleyUsdPerFlight,
       flights: 2,
-      estimated_cost: Math.round((BAGGAGE.checkedBags * BAGGAGE.checkedUsdPerFlight +
-        BAGGAGE.trolleys * BAGGAGE.trolleyUsdPerFlight) * 2 * 100) / 100,
+      estimated_cost: Math.round((checkedBagsTotal * BAGGAGE.checkedUsdPerFlight +
+        trolleysTotal * BAGGAGE.trolleyUsdPerFlight) * 2 * 100) / 100,
       currency: BAGGAGE.currency,
       is_estimate: true,
       pricing_note: 'Official published Cyprus rates; actual price varies by flight and is shown live during booking.',
@@ -385,7 +373,7 @@ async function main() {
   })).sort((a, b) => a.amount - b.amount);
   const report = {
     generated_at: new Date().toISOString(), origin: 'HFA',
-    destinations: ['LCA', 'PFO'], passengers: '1 adult',
+    destinations: ['LCA', 'PFO'], passengers: { adults: ADULTS, children: CHILDREN, total: PASSENGERS },
     baggage_included: false, baggage: BAGGAGE, coupon_applied: false, date_pairs: DATES,
     cheapest_verified_offer: candidates[0] || null,
     warning: 'Base fare is captured from the flight-selection summary before passenger details. Baggage is calculated separately as an estimate using published Cyprus rates; live booking prices vary by flight. No booking or payment is performed.',
@@ -398,7 +386,7 @@ async function main() {
       row.destination, row.outbound, row.return, row.status,
       row.selected_outbound?.flight_number, row.selected_outbound?.departure_time, row.outbound_price,
       row.selected_return?.flight_number, row.selected_return?.departure_time, row.return_price,
-      row.base_fare_total, row.currency, row.baggage?.checked_bags, row.baggage?.trolleys, row.baggage?.estimated_cost, row.baggage?.currency, row.estimated_total_with_baggage, row.booking_url
+      row.base_fare_total, row.currency, row.baggage?.checked_bags_total, row.baggage?.trolleys_total, row.baggage?.estimated_cost, row.baggage?.currency, row.estimated_total_with_baggage, row.booking_url
     ].map(value => '"' + String(value ?? '').replaceAll('"', '""') + '"').join(','));
   }
   await fs.writeFile(OUT + '/results.csv', csvRows.join('\n'));
@@ -407,7 +395,7 @@ async function main() {
   const lines = [
     '# Air Haifa – Summer 2027', '',
     'Generated: ' + report.generated_at,
-    'Passengers: 1 adult. Base fare before passenger details; baggage estimate shown separately.', '',
+    'Passengers: ' + ADULTS + ' adult(s), ' + CHILDREN + ' child(ren). Base fare before passenger details; baggage estimate shown separately.', '',
     'Searches attempted: ' + results.length,
     'Verified round-trip offers: ' + candidates.length,
     'Statuses: ' + JSON.stringify(counts),
