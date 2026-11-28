@@ -49,6 +49,8 @@ const BAGGAGE = {
 };
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const SEARCH_DELAY_MS = Math.max(0, Number.parseInt(process.env.SEARCH_DELAY_MS || '20000', 10) || 0);
+const HEADLESS = process.env.HEADLESS !== 'false';
+const MANUAL_SECURITY_WAIT_MS = Math.max(10000, Number.parseInt(process.env.MANUAL_SECURITY_WAIT_MS || '180000', 10) || 180000);
 const dmy = iso => { const [y, m, d] = iso.split('-'); return d + '/' + m + '/' + y; };
 
 async function clickFirst(locator, timeout = 2500) {
@@ -281,9 +283,9 @@ async function searchOne(browser, destination, outbound, returning) {
     await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {});
     await wait(8000);
     result.page = page.url();
-    const pageState = await diagnostics(page);
-    const html = await page.content().catch(() => '');
-    const pageSnapshot = await page.evaluate(() => ({
+    let pageState = await diagnostics(page);
+    let html = await page.content().catch(() => '');
+    let pageSnapshot = await page.evaluate(() => ({
       readyState: document.readyState,
       bodyTextLength: document.body?.innerText?.length || 0,
       bodyHtmlLength: document.body?.innerHTML?.length || 0,
@@ -302,7 +304,46 @@ async function searchOne(browser, destination, outbound, returning) {
       result.diagnostics = pageState;
       return result;
     }
-    if (/Incapsula_Resource|Additional security check is required|Imperva|incident_id=/i.test(html)) {
+    const hasSecurityChallenge = () =>
+      /Incapsula_Resource|Additional security check is required|Imperva|incident_id=/i.test(html);
+    if (hasSecurityChallenge() && !HEADLESS) {
+      result.manual_security_check_offered = true;
+      result.manual_security_wait_ms = MANUAL_SECURITY_WAIT_MS;
+      console.log('A human security check is visible. Complete it in the opened browser window; waiting up to ' + MANUAL_SECURITY_WAIT_MS + ' ms.');
+      const cleared = await page.waitForFunction(() => {
+        const documentHtml = document.documentElement?.outerHTML || '';
+        const body = document.body?.innerText || '';
+        const blocked = /Incapsula_Resource|Additional security check is required|Imperva|incident_id=/i.test(documentHtml);
+        const resultsVisible = document.querySelectorAll('.flightChoice_select').length > 0 ||
+          /לא נמצאו טיסות|אין טיסות|no flights|no results|לא זמינות טיסות/i.test(body);
+        return !blocked && resultsVisible;
+      }, { timeout: MANUAL_SECURITY_WAIT_MS }).then(() => true).catch(() => false);
+      if (!cleared) {
+        result.status = 'manual_security_check_not_completed';
+        result.security_provider = 'Imperva Incapsula';
+        result.security_incident_id = html.match(/incident_id=([^&"\\s]+)/i)?.[1] || null;
+        await fs.writeFile(OUT + '/' + destination.code + '-' + outbound + '-security-check.html', html);
+        await page.screenshot({ path: OUT + '/' + destination.code + '-' + outbound + '-security-check.png', fullPage: true }).catch(() => {});
+        result.diagnostics = pageState;
+        return result;
+      }
+      result.manual_security_check_completed = true;
+      pageState = await diagnostics(page);
+      html = await page.content().catch(() => '');
+      pageSnapshot = await page.evaluate(() => ({
+        readyState: document.readyState,
+        bodyTextLength: document.body?.innerText?.length || 0,
+        bodyHtmlLength: document.body?.innerHTML?.length || 0,
+        scriptCount: document.scripts.length,
+        resourceCount: performance.getEntriesByType('resource').length
+      })).catch(() => null);
+      result.search_page_diagnostics = {
+        url: pageState.url, title: pageState.title,
+        body: pageState.body.slice(0, 7000),
+        buttons: pageState.buttons.slice(0, 60)
+      };
+      result.page_snapshot = pageSnapshot;
+    } else if (hasSecurityChallenge()) {
       result.status = 'site_security_check_required';
       result.security_provider = 'Imperva Incapsula';
       result.security_incident_id = html.match(/incident_id=([^&"\\s]+)/i)?.[1] || null;
@@ -446,7 +487,7 @@ async function searchOne(browser, destination, outbound, returning) {
 }
 async function main() {
   await fs.mkdir(OUT, { recursive: true });
-  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  const browser = await chromium.launch({ headless: HEADLESS, args: ['--no-sandbox'] });
   const results = [];
   let blockedBySecurity = false;
   let completedSearches = 0;
