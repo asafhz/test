@@ -50,6 +50,10 @@ const BAGGAGE = {
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const SEARCH_DELAY_MS = Math.max(0, Number.parseInt(process.env.SEARCH_DELAY_MS || '20000', 10) || 0);
 const HEADLESS = process.env.HEADLESS !== 'false';
+// When set, attach to a user-started Chrome instance and reuse its existing
+// profile, cookies and browser context. Keep this endpoint on localhost only.
+const BROWSER_CDP_ENDPOINT = (process.env.BROWSER_CDP_ENDPOINT || '').trim();
+const ALLOW_MANUAL_SECURITY_CHECK = !HEADLESS || Boolean(BROWSER_CDP_ENDPOINT);
 const MANUAL_SECURITY_WAIT_MS = Math.max(10000, Number.parseInt(process.env.MANUAL_SECURITY_WAIT_MS || '180000', 10) || 180000);
 const dmy = iso => { const [y, m, d] = iso.split('-'); return d + '/' + m + '/' + y; };
 
@@ -242,8 +246,8 @@ async function readFlightOptions(page) {
   });
 }
 
-async function searchOne(browser, destination, outbound, returning) {
-  const page = await browser.newPage({ locale: 'he-IL', timezoneId: 'Asia/Jerusalem' });
+async function searchOne(context, destination, outbound, returning) {
+  const page = await context.newPage();
   const searchUrl = `${BASE}/flight-results/HFA-${destination.code}/${outbound}/${returning}/${ADULTS}/${CHILDREN}/${INFANTS}?breakdown=%7B%7D`;
   const browserTrace = { console: [], pageErrors: [], requestFailed: [], responses: [] };
   page.on('console', msg => {
@@ -306,7 +310,7 @@ async function searchOne(browser, destination, outbound, returning) {
     }
     const hasSecurityChallenge = () =>
       /Incapsula_Resource|Additional security check is required|Imperva|incident_id=/i.test(html);
-    if (hasSecurityChallenge() && !HEADLESS) {
+    if (hasSecurityChallenge() && ALLOW_MANUAL_SECURITY_CHECK) {
       result.manual_security_check_offered = true;
       result.manual_security_wait_ms = MANUAL_SECURITY_WAIT_MS;
       console.log('A human security check is visible. Complete it in the opened browser window; waiting up to ' + MANUAL_SECURITY_WAIT_MS + ' ms.');
@@ -487,7 +491,22 @@ async function searchOne(browser, destination, outbound, returning) {
 }
 async function main() {
   await fs.mkdir(OUT, { recursive: true });
-  const browser = await chromium.launch({ headless: HEADLESS, args: ['--no-sandbox'] });
+  let browser;
+  let context;
+  const ownsBrowser = !BROWSER_CDP_ENDPOINT;
+  if (BROWSER_CDP_ENDPOINT) {
+    console.log('Attaching to the existing Chrome session at ' + BROWSER_CDP_ENDPOINT);
+    browser = await chromium.connectOverCDP(BROWSER_CDP_ENDPOINT);
+    context = browser.contexts()[0];
+    if (!context) {
+      await browser.close().catch(() => {});
+      throw new Error('No Chrome browser context found. Start Chrome with a dedicated --user-data-dir and remote debugging port.');
+    }
+    console.log('Reusing the existing Chrome profile and cookies. Any security check must be completed manually in that Chrome window.');
+  } else {
+    browser = await chromium.launch({ headless: HEADLESS, args: ['--no-sandbox'] });
+    context = await browser.newContext({ locale: 'he-IL', timezoneId: 'Asia/Jerusalem' });
+  }
   const results = [];
   let blockedBySecurity = false;
   let completedSearches = 0;
@@ -496,13 +515,13 @@ async function main() {
     for (const destination of DESTINATIONS) {
       for (const [outbound, returning] of DATES) {
         console.log(destination.code + ': ' + outbound + ' -> ' + returning);
-        const row = await searchOne(browser, destination, outbound, returning);
+        const row = await searchOne(context, destination, outbound, returning);
         results.push(row);
         completedSearches++;
         console.log(row.status + ': ' + JSON.stringify({ outbound: row.selected_outbound, returning: row.selected_return, base_fare_total: row.base_fare_total, total_text: row.total_text, error: row.error, stage: row.fare_capture_stage }));
-        if (row.status === 'site_security_check_required') {
+        if (row.status === 'site_security_check_required' || row.status === 'manual_security_check_not_completed') {
           blockedBySecurity = true;
-          console.error('Air Haifa requires a human security check; stopping automated requests.');
+          console.error('Air Haifa requires a human security check; stopping further searches.');
           break;
         }
         if (SEARCH_DELAY_MS > 0 && completedSearches < totalSearches) {
@@ -513,7 +532,9 @@ async function main() {
       if (blockedBySecurity) break;
     }
   } finally {
-    await browser.close();
+    // In CDP mode, do not close the user's Chrome; disconnect only.
+    if (ownsBrowser) await browser.close();
+    else await browser.close().catch(() => {});
   }
   const candidates = results.filter(row => row.status === 'verified_offer').map(row => ({
     destination: row.destination, outbound: row.outbound, return: row.return,
