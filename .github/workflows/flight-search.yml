@@ -2,7 +2,12 @@ name: Air Haifa Summer 2027 Fare Search
 # Re-run after fixing the booking date picker automation.
 
 on:
-  # Manual-only after the one-search URL validation.
+  # Run a single validation whenever the search script or this workflow changes.
+  push:
+    branches: [master]
+    paths:
+      - 'scripts/search-airhaifa.mjs'
+      - '.github/workflows/flight-search.yml'
   workflow_dispatch:
 
 permissions:
@@ -17,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      ADULTS: '2'
+      ADULTS: '1'
       CHILDREN: '0'
       INFANTS: '0'
       TEST_MODE: 'true'
