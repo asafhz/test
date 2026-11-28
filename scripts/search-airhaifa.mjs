@@ -293,7 +293,16 @@ async function readFlightOptions(page) {
     function attrs(el) {
       return Object.fromEntries([...el.attributes].map(a => [a.name, a.value]).slice(0, 30));
     }
-    return buttons.map((button, index) => {
+    // Ignore hidden cards in the other leg's gallery. The site keeps both
+    // outbound and inbound galleries mounted; their hidden buttons otherwise
+    // shift the index and make Playwright click an invisible element.
+    const visibleButtons = buttons.filter(button => {
+      const style = getComputedStyle(button);
+      const rect = button.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' &&
+        rect.width > 0 && rect.height > 0;
+    });
+    return visibleButtons.map((button, index) => {
       // Find the smallest ancestor representing exactly one flight choice and one title.
       // The previous "title + any price descendant" condition could climb to a
       // gallery-wide wrapper and duplicate the same first flight across all buttons.
@@ -352,7 +361,7 @@ async function readFlightOptions(page) {
       const legacyPriceNode = priceNodes.find(el => el.hasAttribute('data-flightsprice'));
       return {
         index, flight_number: flightNumber,
-        departure_time: times[0] || null, arrival_time: times[1] || null,
+        departure_time: titleTimes[0] || times[0] || null, arrival_time: titleTimes.length > 1 ? titleTimes[titleTimes.length - 1] : (times[1] || null),
         time_matches: times,
         price, raw_price: String(rawPrice).slice(0, 100),
         title: titleText, text: cardText.slice(0, 1200),
@@ -491,7 +500,7 @@ async function searchOne(context, destination, outbound, returning) {
     result.options = [];
     const cheapestOutbound = [...outboundChoices].sort((a, b) => a.price - b.price)[0];
     result.selected_outbound = cheapestOutbound;
-    await page.locator('.flightChoice_select').nth(cheapestOutbound.index).click({ timeout: 7000 });
+    await page.locator('.flightChoice_select:visible').nth(cheapestOutbound.index).click({ timeout: 15000 });
     await wait(3500);
 
     await page.waitForFunction(() =>
@@ -530,7 +539,7 @@ async function searchOne(context, destination, outbound, returning) {
       booking_url: searchUrl,
       booking_link_note: 'Opens the exact Air Haifa results page. Re-select this outbound/return pair to continue; Air Haifa does not encode selected flights in this URL.'
     })).sort((a,b) => a.displayed_legs_sum - b.displayed_legs_sum);
-    await page.locator('.flightChoice_select').nth(cheapestReturn.index).click({ timeout: 7000 });
+    await page.locator('.flightChoice_select:visible').nth(cheapestReturn.index).click({ timeout: 15000 });
     await wait(2500);
 
     // Capture the fare from the flight-selection summary, before passenger details.
