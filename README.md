@@ -24,7 +24,6 @@ npx playwright install chromium
 Run the exact one-adult Athens sample URL as a visible full Playwright browser:
 
 ```powershell
-$env:HEADLESS = "false"
 $env:TEST_MODE = "true"
 $env:TEST_DESTINATION = "ATH"
 $env:ADULTS = "1"
@@ -34,7 +33,7 @@ $env:SEARCH_DELAY_MS = "20000"
 npm run search
 ```
 
-The test dates are set to 30 November 2026 outbound and return, matching the supplied sample URL. If a human security check appears, complete it manually in the visible browser. The script will not try to solve or bypass it and will stop if it is not cleared.
+The script now defaults to a visible Playwright browser for local runs. The test dates are set to 30 November 2026 outbound and return, matching the supplied sample URL. If a human security check appears, complete it manually in the visible browser; the script waits up to 3 minutes for flight results or an explicit no-flights message. It will not solve or bypass the check and will stop if it is not cleared.
 
 ## Scan the summer date matrix
 
